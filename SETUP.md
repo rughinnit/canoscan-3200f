@@ -59,9 +59,18 @@ Start Foxit through `FoxitNativeLauncher.exe` (the launcher applies the two in-m
 - The Canon driver package in this repository contains only the 32-bit TWAIN data source (`twain_32\CNQ3200`). It does not install a 64-bit TWAIN data source or a 64-bit WIA scanner driver. 64-bit-only scanning applications and the modern Windows Scan app are not covered by this stack.
 - The control panel cannot be used by other apps as a scanner driver; it is a standalone direct-USB application.
 
+## Hardware fault notice: possible broken red channel
+
+The tested scanner unit may have a hardware fault in its red channel (red CCD line, ribbon/connector, analog front end, or lamp red emission). Blue and green grayscale scans are clean, while red-only scans return horizontal bands with no page detail and RGB scans show red/pink banding. The official Canon TWAIN/ScanGear driver shows the same artifacts. This may be specific to the tested unit; verify with a red-channel grayscale test before assuming a hardware fault.
+
 ## Color limitation and estimated RGB
 
-The red CCD/analog channel on the tested scanner returns banded garbage with no page detail; green and blue are clean. The panel provides `Color (estimated RGB)` in both preview and capture:
+Because the red CCD/analog channel on the tested scanner may be faulty and returns banded garbage with no page detail, estimated RGB is applied in both the control panel and the native Foxit TWAIN path:
+
+- Control panel: `Color (estimated RGB)` in both preview and capture.
+- Foxit native path: `FoxitNativeLauncher.exe` installs an in-memory `GlobalLock` hook that rewrites large 24-bit BI_RGB scan DIBs returned by Canon TWAIN with the same estimated-RGB formula. Grayscale and non-scan allocations are not modified.
+
+The panel provides `Color (estimated RGB)` in both preview and capture:
 
 - It reads a normal color scan (`c=3`), ignores the corrupted red plane, white-balances the blue channel (`B_wb = B * 1.047`), and estimates `R = (G + B_wb) / 2`.
 - Output is clean and readable without red banding, but true red-only hues cannot be recovered from green and blue alone; red headings and red ink appear dark neutral gray.

@@ -14,6 +14,17 @@ To the maximum extent permitted by applicable law, the author, maintainer, and c
 
 Read the full text in [DISCLAIMER.md](DISCLAIMER.md) before running any motor, scan, or firmware command.
 
+## Hardware fault notice: possible broken red channel
+
+The tested scanner unit may have a hardware fault in its red channel (red CCD line, ribbon/connector, analog front end, or lost red emission from the lamp). Symptoms observed on this unit:
+
+- Grayscale scans from the blue channel and green channel are clean and readable.
+- A red-only single-channel scan returns flat horizontal bands with no page detail.
+- Color (RGB) scans show a red/pink cast and banding because the red channel plane is corrupt.
+- The official Canon TWAIN/ScanGear driver shows the same red/pink artifacts, so this is not limited to the control panel.
+
+This is hardware-specific and may not affect every CanoScan 3200F. Before assuming the scanner is faulty, test with `Grayscale (Red channel)` in the control panel and compare with blue/green. Software cannot recover true red reflectance that the scanner never captured. `Color (estimated RGB)` rebuilds red from the clean green and blue channels to remove the bands and produce a clean, readable image, but red-only inks and headings appear as dark neutral gray rather than true red.
+
 ## Current status
 
 - Movement: reference move ramp (`r_mcurve`), motor level 3 (`r_motor`), relative `0x23` down and `0x24` up moves, exact target polling, and clamping to the calibrated bottom limit.
@@ -63,7 +74,7 @@ The installed Canon TWAIN data source (`C:\Windows\twain_32\CNQ3200`, "CanoScan 
 - `sti!RpcStiApiLockDevice` is bypassed because the STI/WIA lock manager reports the self-signed installed device as offline.
 - `C:\Windows\twain_32\CNQ3200` is added to the process PATH so Canon TWAIN DLLs resolve.
 
-`FoxitNativeLauncher.exe` starts Foxit with those fixes applied in memory and adds the Canon TWAIN folder to PATH. No Foxit files or Windows system files are modified. The `sti!RpcStiApiLockDevice` offset (`0x2A67C`) is specific to the installed 32-bit `sti.dll` build; the log at `%TEMP%\opencode\foxit-native-launcher.log` reports whether both patches applied.
+`FoxitNativeLauncher.exe` starts Foxit with those fixes applied in memory and adds the Canon TWAIN folder to PATH. It also installs a `GlobalLock` hook in Foxit: when Foxit locks a large 24-bit BI_RGB DIB (the scanned page returned by Canon TWAIN), the Red plane is rebuilt from Green and white-balanced Blue using the same estimated-RGB formula as the control panel (`B_wb = B * 1.047`, `R = (G + B_wb) / 2`). Grayscale and non-DIB allocations are left unchanged. No Foxit files or Windows system files are modified. The `sti!RpcStiApiLockDevice` offset (`0x2A67C`) is specific to the installed 32-bit `sti.dll` build; the log at `%TEMP%\opencode\foxit-native-launcher.log` reports whether all patches applied.
 
 Usage:
 

@@ -1,8 +1,10 @@
 # Canon CanoScan 3200F Windows control panel
 
-Native Windows 11 x64 control panel, direct USB scanner access, firmware boot, carriage movement, live preview, and full-page capture work for the Canon CanoScan 3200F.
+Native Windows 11 x64 control panel and direct USB driver work for the Canon CanoScan 3200F scanner. The panel communicates with `\\.\UsbscanN` through usbscan vendor control requests and bulk transfers, boots firmware version 0054, controls carriage movement with the reference motor ramp, provides a live 150 dpi preview that paints rows as the carriage moves, and saves full A4 captures to BMP.
 
-Project repository: https://github.com/rughinnit/canoscan-3200f
+Repository: https://github.com/rughinnit/canoscan-3200f
+
+SSH remote: `git@github.com:rughinnit/canoscan-3200f.git`
 
 ## Disclaimer
 
@@ -10,8 +12,62 @@ This software controls real scanner hardware directly, including motor movement,
 
 To the maximum extent permitted by applicable law, the author, maintainer, and contributors are not responsible or liable for any damage, data loss, hardware damage, lost profits, or other loss arising from the use, misuse, or inability to use this software, including damage to the scanner, its motor, gears, belt, carriage, mainboard, power supply, or the host computer.
 
-Read the full text in [DISCLAIMER.md](DISCLAIMER.md) before running any motor or firmware command.
+Read the full text in [DISCLAIMER.md](DISCLAIMER.md) before running any motor, scan, or firmware command.
+
+## Current status
+
+- Movement: reference move ramp (`r_mcurve`), motor level 3 (`r_motor`), relative `0x23` down and `0x24` up moves, exact target polling, and clamping to the calibrated bottom limit.
+- Safe range: 0.05 in (120 lines) to 12.49 in (29976 lines) with the included `bottom-limit.txt`. The movement suite passed 28 of 28 tests across this range.
+- Live preview: 150 dpi grayscale, 1240 x 1754 output pixels, paints rows into the preview while bulk scan data arrives.
+- Full captures: 150 dpi (1240 x 1754) and 300 dpi (2480 x 3508) grayscale BMP saved under `Pictures\Scans`.
+- Carriage safety: scans start only at confirmed home (line 0 plus home sensor). The panel does not send an open-loop relative move home after a scan. After a scan, position is marked unverified and movement buttons stay disabled until the home sensor confirms line 0, or the reference sensor-guided home command (`0x71` with move ramp and motor level) is used.
+- Preview resolution: the SANE reference notes list 150/300/600/1200 dpi scans as working and 75 dpi as non-functional/buggy. A 75 dpi hardware test produced a garbled image and an invalid carriage position, so the panel uses 150 dpi for live preview instead of 75 dpi.
+- Color channels: blue and green grayscale channels produce clean page images. On the tested unit the red channel returns banded data with no page detail, so true RGB output is not validated. Color capture remains selectable but is expected to show red-channel artifacts until the red optical/analog path is repaired or the color setup is resolved.
+
+## Building
+
+Requirements: Windows x64 with .NET Framework 4.x (`csc.exe`), no third-party packages.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+The build creates `CanoScanControlPanel.exe` beside `firmware-0054.bin` and `bottom-limit.txt`.
+
+## Running
+
+1. Place `CanoScanControlPanel.exe`, `firmware-0054.bin`, and `bottom-limit.txt` in the same folder.
+2. Start the panel. It scans `Usbscan0` through `Usbscan15`, opens the scanner, and uploads firmware 0054 when the firmware version is not `00000054`.
+3. Movement buttons are available when the firmware position is trusted. `Sensor Home` uses the reference sensor-guided home sequence and is enabled when the home sensor reports away.
+4. Keep the carriage within the calibrated range. `Set Bottom Limit` stores the current line in `bottom-limit.txt`.
+5. Place the carriage at home (line 0, home sensor at home) to enable `Start Live Preview (150 dpi)` and `Capture Full A4 Page to BMP`.
+6. After a preview or capture, the carriage remains at the scan end position. Use `Sensor Home` or wait for the scanner to self-home; the panel records the position as it changes and re-enables scanning only when home is confirmed.
+7. Captures are written to `%USERPROFILE%\Pictures\Scans\scan-YYYYMMDD-HHMMSS-<dpi>dpi-<channel>.bmp`.
+
+## Hardware and protocol notes
+
+- Scanner I/O uses `CreateFileW` on `\\.\UsbscanN` with `FILE_FLAG_OVERLAPPED`, `IOCTL_SEND_USB_REQUEST` (`0x80002024`), and vendor requests for register and memory access.
+- Carriage position uses 2400 lines per inch.
+- Scan setup includes AFE offset/gain setup, gamma tables, null shading tables, parameter table upload, and scan ramps.
+- Bulk scan reads use 512-byte aligned request lengths and handle the padding bytes on the last chunk.
+- The firmware file `firmware-0054.bin` is 39,492 bytes. MD5 hex: `ff0cae403c646b9ae089dc2670379d64`; MD5 base64: `/wyuQDxka5rgidwmcDedZA==`.
+- The firmware was extracted from Canon `CNQL1210.DLL` (ScanGear 8.5.1.1) at offset `0x3a8c0`, length `0x9a44`.
+
+## Repository layout
+
+- `CanoScanControlPanel.cs` - panel source.
+- `CanoScanControlPanel.exe` - built panel binary.
+- `firmware-0054.bin` - scanner firmware dependency.
+- `bottom-limit.txt` - calibrated bottom limit in lines (`29976`).
+- `build.ps1` - build script using the .NET Framework C# compiler.
+- `tests/MovementSuite.cs` - movement test suite source.
+- `tests/movement-suite-log.txt` - recorded 28/28 movement suite run.
+- `reference/cs3200f/` - SANE `cs3200f` backend reference sources used for protocol and motion porting.
+- `tools/` - development and diagnostic tools used during protocol exploration.
+- `DISCLAIMER.md` - full disclaimer and limitation of liability.
 
 ## References and credits
 
-This work builds on the SANE `cs3200f` backend sources and protocol notes for the Canon CanoScan 3200F family. Reference files used during development are credited in the repository documentation.
+- SANE `cs3200f` backend sources for the Canon CanoScan 3200F, copyright Lauri Pirttiaho and contributors, as preserved in `reference/cs3200f/`. The files retain their original GPL version 2 or later license headers and SANE exception notice.
+- Canon ScanGear `CNQL1210.DLL` for firmware version 0054 and protocol reference.
+- Windows usbscan driver interface and STI/TWAIN diagnostics used during development.

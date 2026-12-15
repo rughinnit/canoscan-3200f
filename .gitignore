@@ -1,0 +1,4 @@
+*.unsafe
+obj/
+bin/
+.vs/

@@ -1,0 +1,1519 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace CanoScanControlPanel
+{
+    public class MainForm : Form
+    {
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern IntPtr CreateFileW(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool DeviceIoControl(IntPtr h, uint code, IntPtr inBuf, int inSize, IntPtr outBuf, int outSize, out int ret, IntPtr ov);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool WriteFile(IntPtr h, IntPtr buf, uint n, IntPtr written, IntPtr ov);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool ReadFile(IntPtr h, IntPtr buf, uint n, IntPtr got, IntPtr ov);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetOverlappedResult(IntPtr h, IntPtr ov, out uint xfer, bool wait);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern IntPtr CreateEventW(IntPtr sec, bool manual, bool init, string name);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool ResetEvent(IntPtr ev);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern uint WaitForSingleObject(IntPtr h, uint ms);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CancelIoEx(IntPtr h, IntPtr ov);
+
+        [StructLayout(LayoutKind.Sequential, Pack = 8)]
+        struct IO_BLOCK_EX
+        {
+            public uint uOffset;
+            public uint uLength;
+            public IntPtr pbyData;
+            public uint uIndex;
+            public byte bRequest;
+            public byte bmRequestType;
+            public byte fTransferDirectionIn;
+        }
+
+        const uint GENERIC_READ = 0x80000000;
+        const uint GENERIC_WRITE = 0x40000000;
+        const uint OPEN_EXISTING = 3;
+        const uint FILE_FLAG_OVERLAPPED = 0x40000000;
+        const uint IOCTL_SEND_USB_REQUEST = 0x80002024;
+        const int SoftMinLines = 0;
+        const int HardMaxLines = 34000;
+        const double LinesPerInch = 2400.0;
+        static readonly bool ScanFeaturesEnabled = true;
+        int bottomLimit = LoadBottomLimit();
+
+        IntPtr h = new IntPtr(-1);
+        int currentPort = -1;
+        bool moving = false;
+        bool scanning = false;
+        bool cancelScanRequested = false;
+        bool deviceReady = false;
+        bool bootFailed = false;
+        bool lastHomeSensorAtHome = true;
+        bool positionTrusted = false;
+        int lastKnownPos = 0;
+        System.Windows.Forms.Timer statusTimer;
+
+        Label lblConn;
+        Label lblPos;
+        Label lblState;
+        NumericUpDown nudStep;
+        NumericUpDown nudGo;
+        Button btnUp;
+        Button btnDown;
+        Button btnHome;
+        Button btnGo;
+        Button btnRefresh;
+        Button btnJogUp;
+        Button btnJogDown;
+        Button btnSetLimit;
+        Label lblBottomLimit;
+
+        ComboBox cboPreviewMode;
+        ComboBox cboCaptureMode;
+        ComboBox cboDpi;
+        Button btnPreview;
+        Button btnStop;
+        Button btnCapture;
+        ProgressBar progressBar;
+        Label lblProgress;
+        Label lblSaved;
+        Button btnOpenScans;
+        PictureBox picPreview;
+        Label lblPreviewInfo;
+        Bitmap previewBitmap;
+        long lastProgressPostMs = 0;
+
+        public MainForm()
+        {
+            Text = "CanoScan 3200F Control Panel";
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(924, 690);
+            Font = new Font("Segoe UI", 9.5f);
+            BackColor = SystemColors.Control;
+
+            Label title = new Label();
+            title.Text = "CanoScan 3200F Control Panel";
+            title.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+            title.AutoSize = true;
+            title.Location = new Point(14, 10);
+            Controls.Add(title);
+
+            lblConn = new Label();
+            lblConn.AutoSize = true;
+            lblConn.Location = new Point(14, 42);
+            lblConn.Text = "Device: checking...";
+            Controls.Add(lblConn);
+
+            lblPos = new Label();
+            lblPos.AutoSize = true;
+            lblPos.Location = new Point(14, 64);
+            lblPos.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            lblPos.Text = "Position: --";
+            Controls.Add(lblPos);
+
+            lblState = new Label();
+            lblState.AutoSize = true;
+            lblState.Location = new Point(14, 88);
+            lblState.Text = "State: --";
+            Controls.Add(lblState);
+
+            GroupBox moveBox = new GroupBox();
+            moveBox.Text = "Move carriage";
+            moveBox.Location = new Point(12, 112);
+            moveBox.Size = new Size(414, 202);
+            Controls.Add(moveBox);
+
+            Label stepLabel = new Label();
+            stepLabel.Text = "Step size (inches):";
+            stepLabel.AutoSize = true;
+            stepLabel.Location = new Point(14, 28);
+            moveBox.Controls.Add(stepLabel);
+
+            nudStep = new NumericUpDown();
+            nudStep.Minimum = 0.05m;
+            nudStep.Maximum = 2.00m;
+            nudStep.Increment = 0.05m;
+            nudStep.DecimalPlaces = 2;
+            nudStep.Value = 0.50m;
+            nudStep.Location = new Point(145, 24);
+            nudStep.Size = new Size(70, 24);
+            moveBox.Controls.Add(nudStep);
+
+            btnUp = new Button();
+            btnUp.Text = "Up (toward home)";
+            btnUp.Location = new Point(14, 58);
+            btnUp.Size = new Size(174, 30);
+            btnUp.Click += delegate { StepMove(-1); };
+            moveBox.Controls.Add(btnUp);
+
+            btnDown = new Button();
+            btnDown.Text = "Down (away from home)";
+            btnDown.Location = new Point(196, 58);
+            btnDown.Size = new Size(202, 30);
+            btnDown.Click += delegate { StepMove(1); };
+            moveBox.Controls.Add(btnDown);
+
+            Label goLabel = new Label();
+            goLabel.Text = "Go to position (inches):";
+            goLabel.AutoSize = true;
+            goLabel.Location = new Point(14, 104);
+            moveBox.Controls.Add(goLabel);
+
+            nudGo = new NumericUpDown();
+            nudGo.Minimum = 0.05m;
+            nudGo.Maximum = 13.00m;
+            nudGo.Increment = 0.25m;
+            nudGo.DecimalPlaces = 2;
+            nudGo.Value = 1.00m;
+            nudGo.Location = new Point(172, 100);
+            nudGo.Size = new Size(70, 24);
+            moveBox.Controls.Add(nudGo);
+
+            btnGo = new Button();
+            btnGo.Text = "Go";
+            btnGo.Location = new Point(246, 98);
+            btnGo.Size = new Size(48, 28);
+            btnGo.Click += delegate { GoToClicked(); };
+            moveBox.Controls.Add(btnGo);
+
+            btnHome = new Button();
+            btnHome.Text = "Sensor Home";
+            btnHome.Location = new Point(296, 98);
+            btnHome.Size = new Size(112, 28);
+            btnHome.Click += delegate { ReferenceHomeClicked(); };
+            moveBox.Controls.Add(btnHome);
+
+            lblBottomLimit = new Label();
+            lblBottomLimit.AutoSize = true;
+            lblBottomLimit.Location = new Point(14, 130);
+            lblBottomLimit.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            lblBottomLimit.ForeColor = Color.DarkBlue;
+            lblBottomLimit.Text = "Bottom limit: --";
+            moveBox.Controls.Add(lblBottomLimit);
+
+            btnJogUp = new Button();
+            btnJogUp.Text = "Jog Up 0.01 in";
+            btnJogUp.Location = new Point(14, 156);
+            btnJogUp.Size = new Size(108, 30);
+            btnJogUp.Click += delegate { JogClicked(-1); };
+            moveBox.Controls.Add(btnJogUp);
+
+            btnJogDown = new Button();
+            btnJogDown.Text = "Jog Down 0.01 in";
+            btnJogDown.Location = new Point(128, 156);
+            btnJogDown.Size = new Size(114, 30);
+            btnJogDown.Click += delegate { JogClicked(1); };
+            moveBox.Controls.Add(btnJogDown);
+
+            btnSetLimit = new Button();
+            btnSetLimit.Text = "Set Bottom Limit";
+            btnSetLimit.Location = new Point(248, 156);
+            btnSetLimit.Size = new Size(148, 30);
+            btnSetLimit.Click += delegate { SetBottomLimitClicked(); };
+            moveBox.Controls.Add(btnSetLimit);
+
+            GroupBox scanBox = new GroupBox();
+            scanBox.Text = "Preview and capture";
+            scanBox.Location = new Point(12, 322);
+            scanBox.Size = new Size(414, 330);
+            Controls.Add(scanBox);
+
+            Label prevLabel = new Label();
+            prevLabel.Text = "Preview channel:";
+            prevLabel.AutoSize = true;
+            prevLabel.Location = new Point(14, 26);
+            scanBox.Controls.Add(prevLabel);
+
+            cboPreviewMode = new ComboBox();
+            cboPreviewMode.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboPreviewMode.Items.AddRange(new object[] { "Grayscale (Blue channel)", "Grayscale (Green channel)" });
+            cboPreviewMode.SelectedIndex = 0;
+            cboPreviewMode.Location = new Point(130, 22);
+            cboPreviewMode.Size = new Size(220, 24);
+            scanBox.Controls.Add(cboPreviewMode);
+
+            btnPreview = new Button();
+            btnPreview.Text = "Start Live Preview (150 dpi)";
+            btnPreview.Location = new Point(14, 56);
+            btnPreview.Size = new Size(190, 32);
+            btnPreview.Click += delegate { StartPreviewClicked(); };
+            scanBox.Controls.Add(btnPreview);
+
+            btnStop = new Button();
+            btnStop.Text = "Stop / Cancel Scan";
+            btnStop.Location = new Point(212, 56);
+            btnStop.Size = new Size(186, 32);
+            btnStop.Enabled = false;
+            btnStop.Click += delegate { StopScanClicked(); };
+            scanBox.Controls.Add(btnStop);
+
+            Label prevNote = new Label();
+            prevNote.Text = "150 dpi live preview paints rows as the carriage moves; scans require home.";
+            prevNote.AutoSize = true;
+            prevNote.Location = new Point(14, 94);
+            prevNote.ForeColor = Color.DimGray;
+            prevNote.Font = new Font("Segoe UI", 8f);
+            scanBox.Controls.Add(prevNote);
+
+            Label capLabel = new Label();
+            capLabel.Text = "Capture channel:";
+            capLabel.AutoSize = true;
+            capLabel.Location = new Point(14, 126);
+            scanBox.Controls.Add(capLabel);
+
+            cboCaptureMode = new ComboBox();
+            cboCaptureMode.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboCaptureMode.Items.AddRange(new object[] { "Grayscale (Blue channel)", "Grayscale (Green channel)", "Color (RGB)" });
+            cboCaptureMode.SelectedIndex = 0;
+            cboCaptureMode.Location = new Point(130, 122);
+            cboCaptureMode.Size = new Size(172, 24);
+            scanBox.Controls.Add(cboCaptureMode);
+
+            Label dpiLabel = new Label();
+            dpiLabel.Text = "DPI:";
+            dpiLabel.AutoSize = true;
+            dpiLabel.Location = new Point(316, 126);
+            scanBox.Controls.Add(dpiLabel);
+
+            cboDpi = new ComboBox();
+            cboDpi.DropDownStyle = ComboBoxStyle.DropDownList;
+            cboDpi.Items.AddRange(new object[] { "150", "300" });
+            cboDpi.SelectedIndex = 0;
+            cboDpi.Location = new Point(354, 122);
+            cboDpi.Size = new Size(46, 24);
+            scanBox.Controls.Add(cboDpi);
+
+            btnCapture = new Button();
+            btnCapture.Text = "Capture Full A4 Page to BMP";
+            btnCapture.Location = new Point(14, 156);
+            btnCapture.Size = new Size(384, 32);
+            btnCapture.Click += delegate { StartCaptureClicked(); };
+            scanBox.Controls.Add(btnCapture);
+
+            progressBar = new ProgressBar();
+            progressBar.Location = new Point(14, 198);
+            progressBar.Size = new Size(384, 18);
+            progressBar.Minimum = 0;
+            progressBar.Maximum = 100;
+            scanBox.Controls.Add(progressBar);
+
+            lblProgress = new Label();
+            lblProgress.AutoSize = true;
+            lblProgress.Location = new Point(14, 222);
+            lblProgress.Text = "Ready.";
+            scanBox.Controls.Add(lblProgress);
+
+            btnOpenScans = new Button();
+            btnOpenScans.Text = "Open Scans Folder";
+            btnOpenScans.Location = new Point(14, 250);
+            btnOpenScans.Size = new Size(130, 28);
+            btnOpenScans.Click += delegate { OpenScansFolder(); };
+            scanBox.Controls.Add(btnOpenScans);
+
+            btnRefresh = new Button();
+            btnRefresh.Text = "Refresh status";
+            btnRefresh.Location = new Point(150, 250);
+            btnRefresh.Size = new Size(120, 28);
+            btnRefresh.Click += delegate { bootFailed = false; if (h == new IntPtr(-1)) EnsureOpen(); UpdateStatus(); };
+            scanBox.Controls.Add(btnRefresh);
+
+            lblSaved = new Label();
+            lblSaved.Location = new Point(14, 282);
+            lblSaved.Size = new Size(384, 40);
+            lblSaved.AutoEllipsis = true;
+            lblSaved.ForeColor = Color.DimGray;
+            lblSaved.Font = new Font("Segoe UI", 8f);
+            lblSaved.Text = "No capture saved yet.";
+            scanBox.Controls.Add(lblSaved);
+
+            GroupBox previewBox = new GroupBox();
+            previewBox.Text = "Image preview";
+            previewBox.Location = new Point(436, 12);
+            previewBox.Size = new Size(476, 662);
+            Controls.Add(previewBox);
+
+            picPreview = new PictureBox();
+            picPreview.Location = new Point(12, 24);
+            picPreview.Size = new Size(452, 590);
+            picPreview.BorderStyle = BorderStyle.FixedSingle;
+            picPreview.BackColor = Color.FromArgb(40, 40, 40);
+            picPreview.SizeMode = PictureBoxSizeMode.Zoom;
+            previewBox.Controls.Add(picPreview);
+
+            lblPreviewInfo = new Label();
+            lblPreviewInfo.AutoSize = true;
+            lblPreviewInfo.Location = new Point(12, 622);
+            lblPreviewInfo.Text = "No image yet.";
+            previewBox.Controls.Add(lblPreviewInfo);
+
+            LinkLabel lnkRepo = new LinkLabel();
+            lnkRepo.Text = "Source and credits: github.com/rughinnit/canoscan-3200f";
+            lnkRepo.AutoSize = true;
+            lnkRepo.Location = new Point(14, 662);
+            lnkRepo.Font = new Font("Segoe UI", 8.5f);
+            lnkRepo.LinkClicked += delegate { try { Process.Start("https://github.com/rughinnit/canoscan-3200f"); } catch { } };
+            Controls.Add(lnkRepo);
+
+            statusTimer = new System.Windows.Forms.Timer();
+            statusTimer.Interval = 500;
+            statusTimer.Tick += delegate { OnTick(); };
+            statusTimer.Start();
+
+            UpdateBottomLimitLabel();
+
+            Load += delegate { EnsureOpen(); UpdateStatus(); };
+            FormClosing += delegate(object s, FormClosingEventArgs e)
+            {
+                if (moving)
+                {
+                    e.Cancel = true;
+                    lblState.Text = "State: stop the current movement or scan before closing";
+                    return;
+                }
+                statusTimer.Stop();
+                CloseDevice();
+            };
+        }
+
+        // ---------------- USB device layer ----------------
+
+        bool Vendor(uint value, uint index, byte bRequest, byte bmType, bool dirIn, byte[] data)
+        {
+            int len = data.Length;
+            IntPtr buf = Marshal.AllocHGlobal(Math.Max(len, 1));
+            for (int i = 0; i < len; i++) Marshal.WriteByte(buf, i, data[i]);
+            IO_BLOCK_EX blk = new IO_BLOCK_EX();
+            blk.uOffset = value; blk.uLength = (uint)len; blk.pbyData = buf; blk.uIndex = index;
+            blk.bRequest = bRequest; blk.bmRequestType = bmType; blk.fTransferDirectionIn = (byte)(dirIn ? 1 : 0);
+            int size = Marshal.SizeOf(typeof(IO_BLOCK_EX));
+            IntPtr inBuf = Marshal.AllocHGlobal(size);
+            Marshal.StructureToPtr(blk, inBuf, false);
+            int ret = 0;
+            bool ok = DeviceIoControl(h, IOCTL_SEND_USB_REQUEST, inBuf, size, buf, len, out ret, IntPtr.Zero);
+            if (dirIn && ok && ret > 0) for (int i = 0; i < Math.Min(len, ret); i++) data[i] = Marshal.ReadByte(buf, i);
+            Marshal.FreeHGlobal(inBuf);
+            Marshal.FreeHGlobal(buf);
+            return ok;
+        }
+
+        bool CmdOut(uint value, byte[] data)
+        {
+            if (h == new IntPtr(-1)) return false;
+            return Vendor(value, 0, 0x04, 0x40, false, data);
+        }
+
+        bool CmdOutIdx(uint value, uint index, byte[] data)
+        {
+            if (h == new IntPtr(-1)) return false;
+            return Vendor(value, index, 0x04, 0x40, false, data);
+        }
+
+        bool BulkWrite(byte[] data, int timeoutMs)
+        {
+            int len = data.Length;
+            IntPtr buf = Marshal.AllocHGlobal(len);
+            Marshal.Copy(data, 0, buf, len);
+            IntPtr ev = CreateEventW(IntPtr.Zero, true, false, null);
+            IntPtr ov = Marshal.AllocHGlobal(40);
+            for (int i = 0; i < 40; i++) Marshal.WriteByte(ov, i, 0);
+            Marshal.WriteIntPtr(ov, 24, ev);
+            ResetEvent(ev);
+            uint xfer = 0;
+            bool ok = WriteFile(h, buf, (uint)len, IntPtr.Zero, ov);
+            int e = ok ? 0 : Marshal.GetLastWin32Error();
+            if (ok) ok = GetOverlappedResult(h, ov, out xfer, false);
+            else if (e == 997)
+            {
+                uint w = WaitForSingleObject(ev, (uint)timeoutMs);
+                if (w == 0) ok = GetOverlappedResult(h, ov, out xfer, false);
+                else
+                {
+                    CancelIoEx(h, ov);
+                    uint x2;
+                    GetOverlappedResult(h, ov, out x2, true);
+                    ok = false;
+                }
+            }
+            Marshal.FreeHGlobal(ov);
+            CloseHandle(ev);
+            Marshal.FreeHGlobal(buf);
+            return ok && xfer == (uint)len;
+        }
+
+        bool BulkRead(int len, int timeoutMs, out byte[] data, out int err)
+        {
+            data = new byte[0]; err = 0;
+            IntPtr buf = Marshal.AllocHGlobal(len);
+            IntPtr ev = CreateEventW(IntPtr.Zero, true, false, null);
+            IntPtr ov = Marshal.AllocHGlobal(40);
+            for (int i = 0; i < 40; i++) Marshal.WriteByte(ov, i, 0);
+            Marshal.WriteIntPtr(ov, 24, ev);
+            ResetEvent(ev);
+            uint xfer = 0;
+            bool ok = ReadFile(h, buf, (uint)len, IntPtr.Zero, ov);
+            int e = ok ? 0 : Marshal.GetLastWin32Error();
+            if (ok)
+            {
+                ok = GetOverlappedResult(h, ov, out xfer, false);
+                if (!ok) err = Marshal.GetLastWin32Error();
+            }
+            else if (e == 997)
+            {
+                uint w = WaitForSingleObject(ev, (uint)timeoutMs);
+                if (w == 0)
+                {
+                    ok = GetOverlappedResult(h, ov, out xfer, false);
+                    if (!ok) err = Marshal.GetLastWin32Error();
+                }
+                else
+                {
+                    err = (w == 258) ? 1460 : (int)w;
+                    CancelIoEx(h, ov);
+                    uint x2;
+                    GetOverlappedResult(h, ov, out x2, true);
+                    ok = false;
+                }
+            }
+            else err = e;
+            if (ok)
+            {
+                data = new byte[xfer];
+                Marshal.Copy(buf, data, 0, (int)xfer);
+            }
+            Marshal.FreeHGlobal(ov);
+            CloseHandle(ev);
+            Marshal.FreeHGlobal(buf);
+            return ok;
+        }
+
+        bool ReadStatusChecked(int len, out byte[] d)
+        {
+            d = new byte[len];
+            if (h == new IntPtr(-1)) return false;
+            return Vendor(0x0040, 0, 0x04, 0xC0, true, d);
+        }
+
+        bool BootFirmwareIfNeeded()
+        {
+            try
+            {
+                byte[] ver = new byte[8];
+                if (!Vendor(0x0080, 0, 0x04, 0xC0, true, ver)) return false;
+                if (Encoding.ASCII.GetString(ver) == "00000054") return true;
+
+                string fwPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "firmware-0054.bin");
+                if (!File.Exists(fwPath)) return false;
+                byte[] fwRaw = File.ReadAllBytes(fwPath);
+                int fwLen = (fwRaw.Length + 511) & ~511;
+                byte[] fw = new byte[fwLen];
+                Buffer.BlockCopy(fwRaw, 0, fw, 0, fwRaw.Length);
+
+                if (!CmdOut(0x00f0, new byte[] { 0, 0, 0, 0, 0 })) return false;
+                byte[] slen = new byte[4];
+                for (int i = 0; i < 3; i++) slen[i] = (byte)((fwLen >> (8 * i + 1)) & 0xFF);
+                if (!CmdOut(0x00f3, slen)) return false;
+                if (!BulkWrite(fw, 5000)) return false;
+
+                byte[] warmTimer = new byte[1];
+                if (!Vendor(0x00e1, 0xfdf6, 0x0c, 0xC0, true, warmTimer)) return false;
+                if (!CmdOut(0x00b0, new byte[] { 0, 0, 0 })) return false;
+                byte[] warmUp = new byte[3];
+                if (!Vendor(0x002c, 0, 0x04, 0xC0, true, warmUp)) return false;
+                warmUp[0] = 0x80;
+                int wt = warmTimer[0];
+                wt += wt / 24;
+                if (wt <= warmUp[1]) warmUp[1] = (byte)(warmUp[1] - wt);
+                warmUp[2] = 0;
+                if (!CmdOut(0x002b, warmUp)) return false;
+
+                for (int i = 0; i < 25; i++)
+                {
+                    Thread.Sleep(150);
+                    Application.DoEvents();
+                    byte[] v2 = new byte[8];
+                    if (Vendor(0x0080, 0, 0x04, 0xC0, true, v2) && Encoding.ASCII.GetString(v2) == "00000054") return true;
+                }
+                return false;
+            }
+            catch { return false; }
+        }
+
+        void EnsureOpen()
+        {
+            if (h != new IntPtr(-1) || bootFailed) return;
+            for (int port = 0; port < 16; port++)
+            {
+                IntPtr cand = CreateFileW(@"\\.\Usbscan" + port, GENERIC_READ | GENERIC_WRITE, 3, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, IntPtr.Zero);
+                if (cand != new IntPtr(-1))
+                {
+                    h = cand;
+                    currentPort = port;
+                    moving = true;
+                    SetEnabledState();
+                    lblConn.Text = "Device: checking firmware (Usbscan" + port + ")";
+                    lblConn.ForeColor = Color.DarkSlateGray;
+                    lblConn.Refresh();
+                    Application.DoEvents();
+                    bool booted = BootFirmwareIfNeeded();
+                    moving = false;
+                    if (booted)
+                    {
+                        deviceReady = true;
+                        lblConn.Text = "Device: connected (Usbscan" + port + ")";
+                        lblConn.ForeColor = Color.DarkGreen;
+                        SetEnabledState();
+                        return;
+                    }
+                    CloseDevice();
+                    bootFailed = true;
+                    lblConn.Text = "Device: firmware boot failed - click Refresh status";
+                    lblConn.ForeColor = Color.Firebrick;
+                    SetEnabledState();
+                    return;
+                }
+            }
+            h = new IntPtr(-1);
+            currentPort = -1;
+            deviceReady = false;
+            lblConn.Text = "Device: not connected";
+            lblConn.ForeColor = Color.Firebrick;
+            SetEnabledState();
+        }
+
+        void CloseDevice()
+        {
+            if (h != new IntPtr(-1))
+            {
+                CloseHandle(h);
+                h = new IntPtr(-1);
+            }
+            currentPort = -1;
+            deviceReady = false;
+        }
+
+        int GetLinePos()
+        {
+            if (h == new IntPtr(-1)) return -1;
+            byte[] s;
+            if (!ReadStatusChecked(4, out s)) return -1;
+            return (s[2] << 8) | s[3];
+        }
+
+        // ---------------- Scanner protocol helpers ----------------
+
+        byte ReadByteReg(uint addr)
+        {
+            byte[] d = new byte[1];
+            Vendor(0x00e1, addr, 0x0c, 0xC0, true, d);
+            return d[0];
+        }
+
+        void WriteByteReg(uint addr, byte val)
+        {
+            Vendor(0x00e0, addr, 0x04, 0x40, false, new byte[] { val, 0 });
+        }
+
+        void InitLamp(int warmupMs)
+        {
+            WriteByteReg(0xFFB0, (byte)(ReadByteReg(0xFFB0) | 0x8C));
+            WriteByteReg(0xFFB1, (byte)((ReadByteReg(0xFFB1) & 0x7F) | 0x0C));
+            WriteByteReg(0xFFBF, (byte)(ReadByteReg(0xFFBF) & 0xF3));
+            CmdOut(0x002B, new byte[] { 0xA0, 0x00 });
+            Thread.Sleep(warmupMs);
+        }
+
+        void SetAfe(byte offR, byte offG, byte offB, byte gainR, byte gainG, byte gainB)
+        {
+            CmdOutIdx(0x00d0, 0x20, new byte[] { 0, offR, 0 });
+            CmdOutIdx(0x00d0, 0x21, new byte[] { 0, offG, 0 });
+            CmdOutIdx(0x00d0, 0x22, new byte[] { 0, offB, 0 });
+            CmdOutIdx(0x00d0, 0x28, new byte[] { 0, gainR, 0 });
+            CmdOutIdx(0x00d0, 0x29, new byte[] { 0, gainG, 0 });
+            CmdOutIdx(0x00d0, 0x2a, new byte[] { 0, gainB, 0 });
+        }
+
+        void MemWrite(uint addr, byte[] data)
+        {
+            byte[] saddr = new byte[5];
+            for (int i = 0; i < 4; i++) saddr[i] = (byte)((addr >> (8 * i + 1)) & 0xFF);
+            saddr[4] = 0;
+            int len = data.Length;
+            byte[] slen = new byte[4];
+            for (int i = 0; i < 3; i++) slen[i] = (byte)((len >> (8 * i + 1)) & 0xFF);
+            slen[3] = 0;
+            CmdOut(0x00f0, saddr);
+            CmdOut(0x00f3, slen);
+            if (!BulkWrite(data, 5000)) throw new Exception("Scanner memory write failed at 0x" + addr.ToString("X"));
+        }
+
+        void RampUpload(int addr, int len, int start, int end)
+        {
+            const int PRE = 8;
+            double a = (1.0 / start - 1.0 / end) / (double)len / (double)len;
+            double b = -2.0 * a * (double)len;
+            double c = 1.0 / (double)start;
+            int count = len - PRE;
+            byte[] cve = new byte[0x800];
+            int spd = start;
+            for (int i = 0; i < PRE; i++)
+            {
+                cve[i] = (byte)((spd >> 8) & 0xFF);
+                cve[0x400 + i] = (byte)(spd & 0xFF);
+            }
+            int idx = PRE;
+            for (int j = 0; j < count; j++, idx++)
+            {
+                spd = (int)(1.0 / (c + j * (b + j * a)));
+                cve[idx] = (byte)((spd >> 8) & 0xFF);
+                cve[0x400 + idx] = (byte)(spd & 0xFF);
+            }
+            for (; idx < 0x400; idx++)
+            {
+                cve[idx] = (byte)((spd >> 8) & 0xFF);
+                cve[0x400 + idx] = (byte)(spd & 0xFF);
+            }
+            MemWrite((uint)addr, cve);
+        }
+
+        static readonly byte[] dd_param_300 = new byte[] {
+            0xc0, 0x1f, 0xf0, 0x01, 0x00, 0x60, 0x00, 0x00,
+            0x00, 0x0e, 0x00, 0x00, 0xc0, 0xff, 0xff, 0x3f,
+            0xc0, 0xcc, 0xcc, 0x0c, 0x00, 0x00, 0x3c, 0x00,
+            0x80, 0x87, 0x87, 0x07, 0xe0, 0x1d, 0x06, 0x04,
+            0x14, 0x1d, 0x06, 0x18, 0x1d, 0x06, 0x01, 0x18,
+            0xf0, 0x00, 0x26, 0x90, 0xc0, 0x1f, 0xf0, 0x01,
+            0x00, 0xe0, 0x0f, 0x3e, 0x10, 0x04, 0x40, 0x9a,
+            0x62, 0x07, 0x9e };
+
+        void UploadGammaIdentity()
+        {
+            byte[] gd = new byte[0x2000];
+            for (int i = 0; i < gd.Length; i++) gd[i] = (byte)((i * 256) / 0x2000);
+            MemWrite(0x010000, gd);
+            MemWrite(0x110000, gd);
+            MemWrite(0x012000, gd);
+            MemWrite(0x112000, gd);
+            MemWrite(0x014000, gd);
+            MemWrite(0x114000, gd);
+        }
+
+        void UploadNullShading()
+        {
+            MemWrite(0x100000, new byte[0xf000]);
+            for (uint addr = 0xff40; addr <= 0xff45; addr++) WriteByteReg(addr, 0xff);
+            for (uint addr = 0xff46; addr <= 0xff58; addr++) WriteByteReg(addr, 0x00);
+            WriteByteReg(0xff4f, 2);
+        }
+
+        void SetupScanTables(int dpi, int exp)
+        {
+            int strideLen, stride1, stride2;
+            if (dpi == 75) { strideLen = 24; stride1 = 24; stride2 = 1; }
+            else if (dpi == 150) { strideLen = 16; stride1 = 8; stride2 = 1; }
+            else { strideLen = 16; stride1 = 4; stride2 = 1; }
+            byte[] param = new byte[512];
+            Array.Copy(dd_param_300, param, dd_param_300.Length);
+            param[0x01c0] = (byte)(strideLen - 1);
+            for (int i = 0; i < strideLen; i++)
+            {
+                if (i % stride1 == 0) param[0x100 + i] = 1;
+                if (i % stride2 == 0) param[0x180 + i] = 1;
+            }
+            MemWrite(0xf900, param);
+            RampUpload(0xDD00, 256, 925, exp);
+            RampUpload(0xE500, 256, exp, exp);
+            RampUpload(0xF100, 512, 600, exp);
+            byte[] curves = new byte[] { 0x00, 0xFF, 0x00, 0xFF, 0x01, 0xFF, 0x01, 0xFF, 0x03, 0xFF, 0x00 };
+            CmdOutIdx(0x002b, 8, curves);
+            CmdOut(0x0029, new byte[] { 0x00, 0x00, 0x00, 0x00, 0x00 });
+        }
+
+        // Reference cs3200f r_mcurve + r_motor: upload move ramp, set move params, motor level 3.
+        bool SetMoveCurveAndMotor()
+        {
+            try
+            {
+                RampUpload(0xDD00, 0x0400, 2000, 50);
+                if (!CmdOutIdx(0x002b, 0x0010, new byte[] { 0x03, 0xff, 0x00 })) return false;
+                byte b0 = ReadByteReg(0xFFB0);
+                byte b1 = ReadByteReg(0xFFB1);
+                WriteByteReg(0xFFB0, (byte)(b0 | 0x30));
+                WriteByteReg(0xFFB1, (byte)((b1 & 0xCF) | 0x30));
+                return (ReadByteReg(0xFFB0) & 0x30) == 0x30 && (ReadByteReg(0xFFB1) & 0x30) == 0x30;
+            }
+            catch { return false; }
+        }
+
+        bool HomeSensorAtHome()
+        {
+            byte[] s;
+            if (!ReadStatusChecked(2, out s)) return false;
+            return s[1] == 0;
+        }
+
+        // Reference cs3200f r_reset: send 0x70 and wait for state 0. Never moves the carriage.
+        bool ResetScanWait()
+        {
+            if (h == new IntPtr(-1)) return false;
+            if (!CmdOut(0x0070, new byte[] { 0x00 })) return false;
+            for (int i = 0; i < 10; i++)
+            {
+                byte[] s;
+                if (!ReadStatusChecked(2, out s)) return false;
+                if (s[0] == 0) return true;
+                Thread.Sleep(50);
+            }
+            byte[] s2;
+            if (!ReadStatusChecked(2, out s2)) return false;
+            return s2[0] == 0;
+        }
+
+        // ---------------- UI event and movement handlers ----------------
+
+        void UpdateStatus()
+        {
+            if (h == new IntPtr(-1))
+            {
+                EnsureOpen();
+                if (h == new IntPtr(-1)) return;
+            }
+            byte[] s;
+            if (!ReadStatusChecked(6, out s))
+            {
+                CloseDevice();
+                bootFailed = false;
+                lblConn.Text = "Device: reconnecting...";
+                lblConn.ForeColor = Color.DarkSlateGray;
+                lblConn.Refresh();
+                Application.DoEvents();
+                EnsureOpen();
+                if (h == new IntPtr(-1)) return;
+                if (!ReadStatusChecked(6, out s))
+                {
+                    lblConn.Text = "Device: not responding";
+                    lblConn.ForeColor = Color.Firebrick;
+                    deviceReady = false;
+                    SetEnabledState();
+                    return;
+                }
+            }
+            int pos = (s[2] << 8) | s[3];
+            lastKnownPos = pos;
+            lastHomeSensorAtHome = (s[1] == 0);
+            bool idle = (s[0] == 0x00 || s[0] == 0x1F);
+            if (idle && lastHomeSensorAtHome && pos == 0) positionTrusted = true;
+            lblPos.Text = "Position: " + pos + " lines  (" + (pos / LinesPerInch).ToString("0.000", CultureInfo.InvariantCulture) + " in / " + (pos / LinesPerInch * 25.4).ToString("0.0", CultureInfo.InvariantCulture) + " mm)";
+            if (!moving)
+            {
+                string stateName;
+                if (idle)
+                {
+                    if (pos >= bottomLimit) stateName = "Idle at bottom limit";
+                    else if (pos <= SoftMinLines) stateName = "Idle at home";
+                    else stateName = "Idle away from home";
+                }
+                else stateName = "Busy (state 0x" + s[0].ToString("X2") + ")";
+                stateName += lastHomeSensorAtHome ? " (sensor: at home)" : " (sensor: away)";
+                if (idle && !positionTrusted && !(lastHomeSensorAtHome && pos == 0))
+                    stateName += " - position unverified, use Sensor Home";
+                lblState.Text = "State: " + stateName;
+            }
+            SetEnabledState();
+        }
+
+        void SetEnabledState()
+        {
+            bool ok = deviceReady && h != new IntPtr(-1) && !moving;
+            btnUp.Enabled = ok && positionTrusted && lastKnownPos > SoftMinLines;
+            btnDown.Enabled = ok && positionTrusted && lastKnownPos < bottomLimit;
+            btnHome.Enabled = ok && !lastHomeSensorAtHome;
+            btnGo.Enabled = ok && positionTrusted;
+            btnJogUp.Enabled = ok && positionTrusted && lastKnownPos > 0;
+            btnJogDown.Enabled = ok && positionTrusted && lastKnownPos < bottomLimit;
+            btnSetLimit.Enabled = ok && positionTrusted && lastKnownPos > SoftMinLines;
+            nudStep.Enabled = ok && positionTrusted;
+            nudGo.Enabled = ok && positionTrusted;
+            btnRefresh.Enabled = !moving && !scanning;
+            bool atHome = ok && positionTrusted && lastHomeSensorAtHome && lastKnownPos == 0;
+            cboPreviewMode.Enabled = atHome && ScanFeaturesEnabled;
+            cboCaptureMode.Enabled = atHome && ScanFeaturesEnabled;
+            cboDpi.Enabled = atHome && ScanFeaturesEnabled;
+            btnPreview.Enabled = atHome && ScanFeaturesEnabled;
+            btnCapture.Enabled = atHome && ScanFeaturesEnabled;
+            btnStop.Enabled = scanning && moving;
+            btnOpenScans.Enabled = !scanning || moving;
+        }
+
+        void OnTick()
+        {
+            if (moving || scanning) return;
+            if (h == new IntPtr(-1))
+            {
+                EnsureOpen();
+                if (h == new IntPtr(-1)) return;
+            }
+            UpdateStatus();
+        }
+
+        void StepMove(int direction)
+        {
+            if (moving) return;
+            if (!positionTrusted) { lblState.Text = "State: position unverified; use Sensor Home first"; return; }
+            int cur = GetLinePos();
+            if (cur < 0) return;
+            int step = (int)Math.Round((double)nudStep.Value * LinesPerInch);
+            int target = cur + direction * step;
+            if (target < SoftMinLines) target = SoftMinLines;
+            if (target > bottomLimit) target = bottomLimit;
+            if (target == cur)
+            {
+                lblState.Text = direction > 0 ? "State: at bottom limit" : "State: at home";
+                return;
+            }
+            MoveTo(target, direction < 0 ? "Moving up" : "Moving down");
+        }
+
+        void GoToClicked()
+        {
+            if (moving) return;
+            if (!positionTrusted) { lblState.Text = "State: position unverified; use Sensor Home first"; return; }
+            int target = (int)Math.Round((double)nudGo.Value * LinesPerInch);
+            if (target < SoftMinLines) target = SoftMinLines;
+            if (target > bottomLimit) target = bottomLimit;
+            MoveTo(target, "Moving to position");
+        }
+
+        void ReferenceHomeClicked()
+        {
+            if (moving || scanning || h == new IntPtr(-1)) return;
+            if (HomeSensorAtHome())
+            {
+                lastHomeSensorAtHome = true;
+                positionTrusted = true;
+                UpdateStatus();
+                lblState.Text = "State: already at home (home sensor)";
+                return;
+            }
+            byte[] st0;
+            if (!ReadStatusChecked(4, out st0)) { lblState.Text = "State: status read failed; no move sent"; return; }
+            if (st0[0] != 0x00 && st0[0] != 0x1F) { lblState.Text = "State: scanner busy; wait before homing"; return; }
+            if (!SetMoveCurveAndMotor()) { lblState.Text = "State: home setup failed; no move sent"; return; }
+
+            positionTrusted = false;
+            moving = true;
+            SetEnabledState();
+            lblState.Text = "State: sensor-guided homing...";
+            Application.DoEvents();
+
+            byte[] cmd = new byte[] { 0x00, 0x00, 0x02, 0x00 };
+            if (!CmdOut(0x0071, cmd))
+            {
+                moving = false;
+                lblState.Text = "State: home command failed";
+                UpdateStatus();
+                return;
+            }
+            bool confirmed = false;
+            for (int i = 0; i < 1200; i++)
+            {
+                Thread.Sleep(50);
+                Application.DoEvents();
+                byte[] s;
+                if (!ReadStatusChecked(4, out s)) break;
+                int pos = (s[2] << 8) | s[3];
+                lastKnownPos = pos;
+                lastHomeSensorAtHome = (s[1] == 0);
+                lblPos.Text = "Position: " + pos + " lines  (" + (pos / LinesPerInch).ToString("0.000", CultureInfo.InvariantCulture) + " in)";
+                if (pos == 0 && lastHomeSensorAtHome && (s[0] == 0x00 || s[0] == 0x1F))
+                {
+                    confirmed = true;
+                    positionTrusted = true;
+                    break;
+                }
+            }
+            moving = false;
+            if (confirmed) lblState.Text = "State: home reached (sensor confirmed)";
+            else lblState.Text = "State: home not confirmed; no retry sent (line " + lastKnownPos + ")";
+            UpdateStatus();
+            if (confirmed) lblState.Text = "State: Idle at home (sensor confirmed)";
+        }
+
+        static int LoadBottomLimit()
+        {
+            try
+            {
+                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bottom-limit.txt");
+                if (File.Exists(path))
+                {
+                    int v;
+                    if (int.TryParse(File.ReadAllText(path).Trim(), out v))
+                    {
+                        if (v < 100) v = 100;
+                        if (v > HardMaxLines) v = HardMaxLines;
+                        return v;
+                    }
+                }
+            }
+            catch { }
+            return 28200;
+        }
+
+        void SaveBottomLimit()
+        {
+            try
+            {
+                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "bottom-limit.txt");
+                File.WriteAllText(path, bottomLimit.ToString(CultureInfo.InvariantCulture));
+            }
+            catch { }
+        }
+
+        void UpdateBottomLimitLabel()
+        {
+            lblBottomLimit.Text = "Bottom limit: " + bottomLimit + " lines  (" + (bottomLimit / LinesPerInch).ToString("0.000", CultureInfo.InvariantCulture) + " in / " + (bottomLimit / LinesPerInch * 25.4).ToString("0.0", CultureInfo.InvariantCulture) + " mm)";
+        }
+
+        void JogClicked(int direction)
+        {
+            if (moving) return;
+            if (!positionTrusted) { lblState.Text = "State: position unverified; use Sensor Home first"; return; }
+            int cur = GetLinePos();
+            if (cur < 0) return;
+            int step = (int)Math.Round(0.01 * LinesPerInch);
+            int target = cur + direction * step;
+            if (target < 0) target = 0;
+            if (target > bottomLimit) target = bottomLimit;
+            if (target == cur)
+            {
+                lblState.Text = direction > 0 ? "State: at bottom limit" : "State: at home";
+                return;
+            }
+            MoveTo(target, direction < 0 ? "Jogging up" : "Jogging down");
+        }
+
+        void SetBottomLimitClicked()
+        {
+            if (moving) return;
+            if (!positionTrusted) { lblState.Text = "State: position unverified; use Sensor Home first"; return; }
+            int cur = GetLinePos();
+            if (cur < 0) return;
+            if (cur <= SoftMinLines)
+            {
+                lblState.Text = "State: move away from home before setting bottom limit";
+                return;
+            }
+            bottomLimit = cur;
+            SaveBottomLimit();
+            UpdateBottomLimitLabel();
+            SetEnabledState();
+            lblState.Text = "State: bottom limit set to " + cur + " lines";
+        }
+
+        void MoveTo(int target, string actionLabel)
+        {
+            if (moving || scanning || h == new IntPtr(-1)) return;
+            if (!positionTrusted) { lblState.Text = "State: position unverified; use Sensor Home first"; return; }
+            if (target < SoftMinLines || target > bottomLimit)
+            {
+                lblState.Text = "State: target outside safe range; no move sent";
+                return;
+            }
+            byte[] st;
+            if (!ReadStatusChecked(4, out st)) { lblState.Text = "State: status read failed; no move sent"; return; }
+            if (st[0] != 0x00 && st[0] != 0x1F) { lblState.Text = "State: scanner busy (0x" + st[0].ToString("X2") + "); no move sent"; return; }
+            int cur = (st[2] << 8) | st[3];
+            lastKnownPos = cur;
+            lastHomeSensorAtHome = (st[1] == 0);
+            if (target == cur)
+            {
+                lblState.Text = "State: already at " + target + " lines";
+                return;
+            }
+            bool back = target < cur;
+            int dist = Math.Abs(target - cur);
+            if (dist > 0xFFFF) { lblState.Text = "State: move distance too large; no move sent"; return; }
+            byte[] cmd = new byte[5];
+            cmd[0] = 0;
+            cmd[1] = (byte)((dist >> 8) & 0xFF);
+            cmd[2] = (byte)(dist & 0xFF);
+            cmd[3] = 2;
+            cmd[4] = 0;
+
+            if (!SetMoveCurveAndMotor())
+            {
+                lblState.Text = "State: move setup failed; no move sent";
+                return;
+            }
+
+            moving = true;
+            SetEnabledState();
+            lblState.Text = "State: " + actionLabel + "...";
+            Application.DoEvents();
+
+            bool sent = CmdOut(back ? 0x0024u : 0x0023u, cmd);
+            if (!sent)
+            {
+                moving = false;
+                lblState.Text = "State: move command failed";
+                UpdateStatus();
+                return;
+            }
+
+            int lastPos = cur;
+            bool reached = false;
+            for (int i = 0; i < 200; i++)
+            {
+                Thread.Sleep(50);
+                Application.DoEvents();
+                byte[] s;
+                if (!ReadStatusChecked(4, out s)) break;
+                int pos = (s[2] << 8) | s[3];
+                lastKnownPos = pos;
+                lastHomeSensorAtHome = (s[1] == 0);
+                if (pos != lastPos)
+                {
+                    lastPos = pos;
+                    lblPos.Text = "Position: " + pos + " lines  (" + (pos / LinesPerInch).ToString("0.000", CultureInfo.InvariantCulture) + " in)";
+                }
+                if (pos == target)
+                {
+                    reached = true;
+                    break;
+                }
+            }
+            moving = false;
+            if (!reached) lblState.Text = "State: move stopped before exact target (pos " + lastPos + ", target " + target + ")";
+            else lblState.Text = "State: " + actionLabel + " complete";
+            UpdateStatus();
+            if (reached) lblState.Text = "State: Idle at " + lastPos + " lines";
+        }
+
+        // ---------------- Scanning ----------------
+
+        int SelectedColorCode(ComboBox cbo)
+        {
+            if (cbo.SelectedIndex == 0) return 2; // blue channel grayscale
+            if (cbo.SelectedIndex == 1) return 1; // green channel grayscale
+            return 3; // color RGB
+        }
+
+        void StartPreviewClicked()
+        {
+            if (!ScanFeaturesEnabled) { lblState.Text = "State: preview disabled"; return; }
+            if (moving || scanning || !deviceReady) return;
+            if (!positionTrusted || !lastHomeSensorAtHome || lastKnownPos != 0)
+            {
+                lblState.Text = "State: move carriage to home (line 0) before preview";
+                return;
+            }
+            int code = SelectedColorCode(cboPreviewMode);
+            ScanJob job = new ScanJob();
+            job.IsPreview = true;
+            job.Dpi = 150;
+            job.ColorCode = code;
+            job.Width = 1240;
+            job.Lines = 1754;
+            job.ScanLines = job.Lines;
+            job.OutputPath = null;
+            StartScanJob(job);
+        }
+
+        void StartCaptureClicked()
+        {
+            if (!ScanFeaturesEnabled) { lblState.Text = "State: capture disabled"; return; }
+            if (moving || scanning || !deviceReady) return;
+            if (!positionTrusted || !lastHomeSensorAtHome || lastKnownPos != 0)
+            {
+                lblState.Text = "State: move carriage to home (line 0) before capture";
+                return;
+            }
+            int code = SelectedColorCode(cboCaptureMode);
+            int dpi = int.Parse(cboDpi.SelectedItem.ToString(), CultureInfo.InvariantCulture);
+            ScanJob job = new ScanJob();
+            job.IsPreview = false;
+            job.Dpi = dpi;
+            job.ColorCode = code;
+            job.Width = dpi == 300 ? 2480 : 1240;
+            job.Lines = dpi == 300 ? 3508 : 1754;
+            job.ScanLines = job.Lines;
+            string modeName = code == 3 ? "color" : (code == 2 ? "blue" : "green");
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Scans");
+            Directory.CreateDirectory(dir);
+            job.OutputPath = Path.Combine(dir, "scan-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + dpi + "dpi-" + modeName + ".bmp");
+            StartScanJob(job);
+        }
+
+        void StopScanClicked()
+        {
+            if (!scanning) return;
+            cancelScanRequested = true;
+            btnStop.Enabled = false;
+            lblState.Text = "State: draining remaining scan data safely...";
+        }
+
+        class ScanJob
+        {
+            public bool IsPreview;
+            public int Dpi;
+            public int ColorCode;
+            public int Width;
+            public int Lines;
+            public int ScanLines;
+            public string OutputPath;
+        }
+
+        void StartScanJob(ScanJob job)
+        {
+            if (!ScanFeaturesEnabled) { lblState.Text = "State: scan disabled"; return; }
+            scanning = true;
+            moving = true;
+            cancelScanRequested = false;
+            lastProgressPostMs = 0;
+            SetEnabledState();
+            progressBar.Value = 0;
+            lblProgress.Text = job.IsPreview ? "Starting 150 dpi live preview..." : "Starting full-page capture...";
+            lblSaved.Text = job.IsPreview ? "Preview is live and not saved." : "Saving to: " + job.OutputPath;
+            lblState.Text = "State: preparing scanner...";
+
+            try
+            {
+                picPreview.Image = null;
+                if (previewBitmap != null) { try { previewBitmap.Dispose(); } catch { } previewBitmap = null; }
+                previewBitmap = new Bitmap(job.Width, job.Lines, PixelFormat.Format24bppRgb);
+                using (Graphics g = Graphics.FromImage(previewBitmap)) g.Clear(Color.FromArgb(40, 40, 40));
+                picPreview.Image = previewBitmap;
+                picPreview.Invalidate();
+            }
+            catch { }
+
+            Thread t = new Thread(delegate() { ScanWorker(job); });
+            t.IsBackground = true;
+            t.Name = job.IsPreview ? "PreviewScanWorker" : "CaptureScanWorker";
+            t.Start();
+        }
+
+        void ScanWorker(ScanJob job)
+        {
+            bool success = false;
+            string error = null;
+            int linesDone = 0;
+            int width = job.Width;
+            int lines = job.Lines;
+            int code = job.ColorCode;
+            int bytesPerLine = code == 3 ? width * 3 : width;
+            int rowStride = ((width * 3 + 3) / 4) * 4;
+            byte[] bgrImage = new byte[lines * rowStride];
+            try
+            {
+                PostScanProgress(0, "Preparing scanner...", "Checking home position...");
+                byte[] pre;
+                if (!ReadStatusChecked(4, out pre)) throw new Exception("Status read failed before scan.");
+                if (pre[0] != 0x00 && pre[0] != 0x1F) throw new Exception("Scanner busy before scan (state 0x" + pre[0].ToString("X2") + ").");
+                int preLine = (pre[2] << 8) | pre[3];
+                if (preLine != 0 || pre[1] != 0) throw new Exception("Scan start requires carriage at home (line 0, home sensor).");
+                if (cancelScanRequested) throw new OperationCanceledException();
+
+                InitLamp(900);
+                SetAfe(0x60, 0x60, 0x60, 0xF0, 0xD2, 0xD7);
+                UploadGammaIdentity();
+                UploadNullShading();
+                int exp, speed, ccdRes = 300, motv = 0x20;
+                if (job.Dpi == 150) { exp = 208; speed = 0; }
+                else if (job.Dpi == 300) { exp = 416; speed = 4; }
+                else throw new Exception("Supported scan resolutions are 150 and 300 dpi.");
+                SetupScanTables(job.Dpi, exp);
+
+                byte[] cmd = new byte[29];
+                cmd[0] = (byte)(exp & 0xFF); cmd[1] = (byte)((exp >> 8) & 0xFF);
+                cmd[2] = (byte)(job.Dpi & 0xFF); cmd[3] = (byte)((job.Dpi >> 8) & 0xFF);
+                cmd[4] = (byte)code;
+                cmd[5] = 0x40;
+                cmd[6] = 0x01;
+                cmd[7] = 0xE3;
+                int btxl = width / 2;
+                cmd[8] = (byte)(btxl & 0xFF); cmd[9] = (byte)((btxl >> 8) & 0xFF);
+                cmd[10] = 0; cmd[11] = 0;
+                cmd[12] = (byte)(306 & 0xFF); cmd[13] = (byte)((306 >> 8) & 0xFF);
+                int wid = width * 1200 / job.Dpi;
+                cmd[14] = (byte)(wid & 0xFF); cmd[15] = (byte)((wid >> 8) & 0xFF);
+                cmd[16] = 0; cmd[17] = 0;
+                cmd[18] = (byte)speed;
+                cmd[19] = 0; cmd[20] = 0; cmd[21] = 0;
+                cmd[22] = (byte)(job.ScanLines & 0xFF); cmd[23] = (byte)((job.ScanLines >> 8) & 0xFF);
+                cmd[24] = (byte)(ccdRes & 0xFF); cmd[25] = (byte)((ccdRes >> 8) & 0xFF);
+                cmd[26] = (byte)motv;
+                cmd[27] = 0; cmd[28] = 0;
+                if (!CmdOut(0x0030, cmd)) throw new Exception("Failed to start scan command.");
+                PostScanProgress(1, "Scanning...", "Carriage moving; receiving image lines...");
+
+                long expectedRaw = (long)job.ScanLines * bytesPerLine;
+                long rawReceived = 0;
+                byte[] lineBuf = new byte[bytesPerLine];
+                int lineFill = 0;
+                int chunkMax = job.IsPreview ? 32768 : 65536;
+                Stopwatch sw = Stopwatch.StartNew();
+                lastProgressPostMs = 0;
+                bool stoppedByUser = false;
+
+                while (rawReceived < expectedRaw)
+                {
+                    if (cancelScanRequested && !stoppedByUser)
+                    {
+                        stoppedByUser = true;
+                        PostScanProgress((int)Math.Min(99, rawReceived * 100 / expectedRaw), "Stopping scan...", "Draining remaining scan data safely...");
+                    }
+                    int want = (int)Math.Min(chunkMax, expectedRaw - rawReceived);
+                    int req = (want + 511) & ~511;
+                    byte[] data; int err;
+                    if (!BulkRead(req, 8000, out data, out err))
+                        throw new Exception("Scan data read failed at byte " + rawReceived + " of " + expectedRaw + " (err=" + err + ").");
+                    if (data.Length < want)
+                        throw new Exception("Short scan data read at byte " + rawReceived + " of " + expectedRaw + " (got=" + data.Length + ", wanted=" + want + ").");
+                    int usable = (int)Math.Min(want, data.Length);
+
+                    int offset = 0;
+                    int batchStart = linesDone;
+                    while (offset < usable)
+                    {
+                        int take = Math.Min(bytesPerLine - lineFill, usable - offset);
+                        Buffer.BlockCopy(data, offset, lineBuf, lineFill, take);
+                        lineFill += take;
+                        offset += take;
+                        if (lineFill == bytesPerLine)
+                        {
+                            if (linesDone < lines)
+                            {
+                                int rowBase = linesDone * rowStride;
+                                if (code == 3)
+                                {
+                                    for (int x = 0; x < width; x++)
+                                    {
+                                        bgrImage[rowBase + x * 3] = lineBuf[2 * width + x];
+                                        bgrImage[rowBase + x * 3 + 1] = lineBuf[width + x];
+                                        bgrImage[rowBase + x * 3 + 2] = lineBuf[x];
+                                    }
+                                }
+                                else
+                                {
+                                    for (int x = 0; x < width; x++)
+                                    {
+                                        byte v = lineBuf[x];
+                                        bgrImage[rowBase + x * 3] = v;
+                                        bgrImage[rowBase + x * 3 + 1] = v;
+                                        bgrImage[rowBase + x * 3 + 2] = v;
+                                    }
+                                }
+                                linesDone++;
+                            }
+                            lineFill = 0;
+                        }
+                    }
+                    rawReceived += usable;
+
+                    if (!stoppedByUser && linesDone > batchStart && job.IsPreview)
+                    {
+                        byte[] batch = new byte[(linesDone - batchStart) * rowStride];
+                        Buffer.BlockCopy(bgrImage, batchStart * rowStride, batch, 0, batch.Length);
+                        int pct = (int)(rawReceived * 100 / expectedRaw);
+                        string info = "Live preview 150 dpi: " + linesDone + " / " + lines + " lines";
+                        PostPreviewRows(batchStart, linesDone - batchStart, batch, rowStride, width, pct, info);
+                    }
+                    else if (!job.IsPreview && !stoppedByUser)
+                    {
+                        long nowMs = sw.ElapsedMilliseconds;
+                        int pct = (int)(rawReceived * 100 / expectedRaw);
+                        if (pct >= 100 || lastProgressPostMs == 0 || nowMs - lastProgressPostMs >= 250)
+                        {
+                            lastProgressPostMs = nowMs;
+                            PostScanProgress(Math.Min(99, pct), "Scanning...", "Capture " + job.Dpi + " dpi: " + linesDone + " / " + lines + " lines");
+                        }
+                    }
+                }
+                if (linesDone < lines) throw new Exception("Scan ended early: " + linesDone + " of " + lines + " lines received.");
+                PostScanProgress(99, "Finishing scan...", "Resetting scanner state (no carriage movement)...");
+                bool resetOk = ResetScanWait();
+                if (stoppedByUser) throw new OperationCanceledException();
+                if (!resetOk) throw new Exception("Scan captured, but reset state wait failed; scan not saved.");
+
+                if (!job.IsPreview)
+                {
+                    SaveBgrBmp(job.OutputPath, bgrImage, width, lines, rowStride);
+                    success = true;
+                }
+                else success = true;
+            }
+            catch (OperationCanceledException)
+            {
+                error = "Cancelled";
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+            }
+            finally
+            {
+                try
+                {
+                    BeginInvoke((Action)delegate { FinishScanJob(job, success, error, linesDone); });
+                }
+                catch { }
+            }
+        }
+
+        void PostScanProgress(int percent, string stateText, string infoText)
+        {
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (IsDisposed) return;
+                    progressBar.Value = Math.Max(0, Math.Min(100, percent));
+                    lblProgress.Text = infoText;
+                    lblState.Text = "State: " + stateText;
+                });
+            }
+            catch { }
+        }
+
+        void PostPreviewRows(int startRow, int count, byte[] rows, int rowStride, int width, int percent, string info)
+        {
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    ApplyPreviewRows(startRow, count, rows, rowStride, width, percent, info);
+                });
+            }
+            catch { }
+        }
+
+        void ApplyPreviewRows(int startRow, int count, byte[] rows, int rowStride, int width, int percent, string info)
+        {
+            if (IsDisposed || previewBitmap == null) return;
+            try
+            {
+                if (startRow < 0 || count <= 0 || startRow + count > previewBitmap.Height) return;
+                BitmapData bd = previewBitmap.LockBits(new Rectangle(0, startRow, previewBitmap.Width, count), ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+                try
+                {
+                    int copyBytes = Math.Min(width * 3, previewBitmap.Width * 3);
+                    for (int r = 0; r < count; r++)
+                    {
+                        Marshal.Copy(rows, r * rowStride, IntPtr.Add(bd.Scan0, r * bd.Stride), copyBytes);
+                    }
+                }
+                finally { previewBitmap.UnlockBits(bd); }
+                picPreview.Invalidate();
+            }
+            catch { }
+            progressBar.Value = Math.Max(0, Math.Min(100, percent));
+            lblPreviewInfo.Text = info;
+            lblProgress.Text = info;
+        }
+
+        void FinishScanJob(ScanJob job, bool success, string error, int linesDone)
+        {
+            scanning = false;
+            moving = false;
+            cancelScanRequested = false;
+            positionTrusted = false;
+            SetEnabledState();
+            if (success)
+            {
+                progressBar.Value = 100;
+                if (job.IsPreview)
+                {
+                    lblProgress.Text = "Live preview finished. Use Sensor Home to return to line 0 before another scan.";
+                    lblPreviewInfo.Text = "Preview complete: 150 dpi, " + job.Width + " x " + job.Lines;
+                    lblSaved.Text = "Preview is live and not saved.";
+                }
+                else
+                {
+                    lblProgress.Text = "Capture finished. Use Sensor Home to return to line 0 before another scan.";
+                    lblSaved.Text = "Saved: " + job.OutputPath;
+                    lblPreviewInfo.Text = "Capture complete: " + job.Dpi + " dpi, " + job.Width + " x " + job.Lines;
+                }
+                UpdateStatus();
+            }
+            else
+            {
+                lblProgress.Text = (error == "Cancelled") ? "Scan cancelled." : ("Error: " + error);
+                lblPreviewInfo.Text = lblProgress.Text;
+                UpdateStatus();
+                if (error != null && error != "Cancelled")
+                {
+                    // keep error visible in state until next status refresh
+                    lblState.Text = "State: " + lblProgress.Text;
+                }
+            }
+        }
+
+        void SaveBgrBmp(string path, byte[] bgr, int width, int height, int rowStride)
+        {
+            int fileSize = 54 + rowStride * height;
+            using (FileStream fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+            using (BinaryWriter bw = new BinaryWriter(fs))
+            {
+                bw.Write((byte)'B'); bw.Write((byte)'M');
+                bw.Write(fileSize);
+                bw.Write((short)0); bw.Write((short)0);
+                bw.Write(54);
+                bw.Write(40);
+                bw.Write(width);
+                bw.Write(height);
+                bw.Write((short)1);
+                bw.Write((short)24);
+                bw.Write(0);
+                bw.Write(rowStride * height);
+                bw.Write(2835);
+                bw.Write(2835);
+                bw.Write(0);
+                bw.Write(0);
+                for (int y = height - 1; y >= 0; y--)
+                {
+                    bw.Write(bgr, y * rowStride, rowStride);
+                }
+            }
+        }
+
+        void OpenScansFolder()
+        {
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Scans");
+                Directory.CreateDirectory(dir);
+                Process.Start("explorer.exe", "\"" + dir + "\"");
+            }
+            catch { }
+        }
+    }
+
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm());
+        }
+    }
+}

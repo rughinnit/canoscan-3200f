@@ -74,7 +74,12 @@ The installed Canon TWAIN data source (`C:\Windows\twain_32\CNQ3200`, "CanoScan 
 - `sti!RpcStiApiLockDevice` is bypassed because the STI/WIA lock manager reports the self-signed installed device as offline.
 - `C:\Windows\twain_32\CNQ3200` is added to the process PATH so Canon TWAIN DLLs resolve.
 
-`FoxitNativeLauncher.exe` starts Foxit with those fixes applied in memory and adds the Canon TWAIN folder to PATH. It also installs a `GlobalLock` hook in Foxit: when Foxit locks a large 24-bit BI_RGB DIB (the scanned page returned by Canon TWAIN), the Red plane is rebuilt from Green and white-balanced Blue using the same estimated-RGB formula as the control panel (`B_wb = B * 1.047`, `R = (G + B_wb) / 2`). Grayscale and non-DIB allocations are left unchanged. No Foxit files or Windows system files are modified. The `sti!RpcStiApiLockDevice` offset (`0x2A67C`) is specific to the installed 32-bit `sti.dll` build; the log at `%TEMP%\opencode\foxit-native-launcher.log` reports whether all patches applied.
+`FoxitNativeLauncher.exe` starts Foxit with those fixes applied in memory and adds the Canon TWAIN folder to PATH. It has two selectable color modes:
+
+- Estimated RGB (default, and the `FoxitNative Scan - Estimated RGB` shortcut): installs a `GlobalLock` hook in Foxit so large 24-bit BI_RGB scan DIBs returned by Canon TWAIN have the Red plane rebuilt from Green and white-balanced Blue using the same control-panel formula (`B_wb = B * 1.047`, `R = (G + B_wb) / 2`). Grayscale and non-DIB allocations are left unchanged.
+- Raw native RGB (`--raw` argument, and the `FoxitNative Scan - Raw RGB` shortcut): skips the estimated-RGB hook so the original Canon TWAIN color output is passed to Foxit untouched, including the faulty red channel.
+
+No Foxit files or Windows system files are modified. The `sti!RpcStiApiLockDevice` offset (`0x2A67C`) is specific to the installed 32-bit `sti.dll` build; the log at `%TEMP%\opencode\foxit-native-launcher.log` reports the launch mode and whether all patches applied.
 
 Usage:
 

@@ -2,8 +2,6 @@
 
 Native Windows 11 x64 control panel and direct USB driver work for the Canon CanoScan 3200F scanner. The panel communicates with `\\.\UsbscanN` through usbscan vendor control requests and bulk transfers, boots firmware version 0054, controls carriage movement with the reference motor ramp, provides a live 150 dpi preview that paints rows as the carriage moves, and saves full A4 captures to BMP.
 
-Repository: https://github.com/rughinnit/canoscan-3200f
-
 ## Disclaimer
 
 This software controls real scanner hardware directly, including motor movement, lamp control, firmware upload, and bulk image transfer. It is provided "as is", without warranty of any kind. You use it entirely at your own risk.

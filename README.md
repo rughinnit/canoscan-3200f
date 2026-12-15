@@ -19,8 +19,10 @@ Read the full text in [DISCLAIMER.md](DISCLAIMER.md) before running any motor, s
 - Movement: reference move ramp (`r_mcurve`), motor level 3 (`r_motor`), relative `0x23` down and `0x24` up moves, exact target polling, and clamping to the calibrated bottom limit.
 - Safe range: 0.05 in (120 lines) to 12.49 in (29976 lines) with the included `bottom-limit.txt`. The movement suite passed 28 of 28 tests across this range.
 - Live preview: 150 dpi grayscale, 1240 x 1754 output pixels, paints rows into the preview while bulk scan data arrives.
-- Full captures: 150 dpi (1240 x 1754) and 300 dpi (2480 x 3508) grayscale BMP saved under `Pictures\Scans`.
-- Carriage safety: scans start only at confirmed home (line 0 plus home sensor). The panel does not send an open-loop relative move home after a scan. After a scan, position is marked unverified and movement buttons stay disabled until the home sensor confirms line 0, or the reference sensor-guided home command (`0x71` with move ramp and motor level) is used.
+- Full captures: 150 dpi (1240 x 1754) and 300 dpi (2480 x 3508) grayscale BMP saved under `Pictures\Scans`. The saved BMP is loaded into the image preview when the capture finishes.
+- Auto-cycle: after a preview or capture finishes, the panel runs the reference sensor-guided home sequence (`0x71` with move ramp and motor level) and waits until line 0 plus the home sensor confirm home before re-enabling scan controls.
+- Carriage safety: scans start only at confirmed home (line 0 plus home sensor). The panel does not send an open-loop relative move home after a scan. If auto-home or manual Sensor Home cannot confirm home, position is marked unverified and movement buttons stay disabled until the home sensor confirms line 0.
+- DPI choices: the panel exposes 150 and 300 dpi, both verified on hardware. The reference also lists 75, 600, and 1200 dpi; 75 dpi is marked non-functional/buggy and is intentionally excluded, while 600/1200 dpi need extra parameter tables and CCD/line handling that are not ported yet.
 - Preview resolution: the SANE reference notes list 150/300/600/1200 dpi scans as working and 75 dpi as non-functional/buggy. A 75 dpi hardware test produced a garbled image and an invalid carriage position, so the panel uses 150 dpi for live preview instead of 75 dpi.
 - Channels: both preview and capture expose Grayscale (Blue channel), Grayscale (Green channel), Grayscale (Red channel), and Color (RGB). Blue and green produce clean page images. On the tested unit the red channel returns banded data with no page detail, so red grayscale and RGB output show red-channel artifacts until the red optical/analog path is repaired or the color setup is resolved.
 
@@ -41,7 +43,7 @@ The build creates `CanoScanControlPanel.exe` beside `firmware-0054.bin` and `bot
 3. Movement buttons are available when the firmware position is trusted. `Sensor Home` uses the reference sensor-guided home sequence and is enabled when the home sensor reports away.
 4. Keep the carriage within the calibrated range. `Set Bottom Limit` stores the current line in `bottom-limit.txt`.
 5. Place the carriage at home (line 0, home sensor at home) to enable `Start Live Preview (150 dpi)` and `Capture Full A4 Page to BMP`.
-6. After a preview or capture, the carriage remains at the scan end position. Use `Sensor Home` or wait for the scanner to self-home; the panel records the position as it changes and re-enables scanning only when home is confirmed.
+6. After a preview or capture, the panel returns the carriage home automatically with sensor confirmation. If the home move is not confirmed, the panel reports it and leaves movement controls locked until `Sensor Home` confirms home.
 7. Captures are written to `%USERPROFILE%\Pictures\Scans\scan-YYYYMMDD-HHMMSS-<dpi>dpi-<channel>.bmp`.
 
 ## Hardware and protocol notes

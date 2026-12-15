@@ -786,6 +786,37 @@ namespace CanoScanControlPanel
             return s2[0] == 0;
         }
 
+        // Reference cs3200f r_home: check home sensor, upload move ramp, set motor level 3,
+        // send sensor-guided 0x71, poll line register/home sensor until 0. Never sends retries.
+        bool RunSensorHomeCore(Action<byte[]> statusCallback, out string detail)
+        {
+            detail = "";
+            byte[] st;
+            if (!ReadStatusChecked(4, out st)) { detail = "status read failed"; return false; }
+            if (st[1] == 0) { detail = "already at home sensor"; return true; }
+            if (st[0] != 0x00 && st[0] != 0x1F) { detail = "scanner busy before home (0x" + st[0].ToString("X2") + ")"; return false; }
+            if (!SetMoveCurveAndMotor()) { detail = "home ramp/motor setup failed"; return false; }
+            byte[] cmd = new byte[] { 0x00, 0x00, 0x02, 0x00 };
+            if (!CmdOut(0x0071, cmd)) { detail = "home command failed"; return false; }
+            int lastPos = -1;
+            for (int i = 0; i < 1200; i++)
+            {
+                Thread.Sleep(50);
+                byte[] s;
+                if (!ReadStatusChecked(4, out s)) { detail = "status read failed while homing at line " + lastPos; return false; }
+                int pos = (s[2] << 8) | s[3];
+                lastPos = pos;
+                if (statusCallback != null) statusCallback(s);
+                if (pos == 0 && s[1] == 0 && (s[0] == 0x00 || s[0] == 0x1F))
+                {
+                    detail = "home confirmed by sensor";
+                    return true;
+                }
+            }
+            detail = "home not confirmed; last line " + lastPos;
+            return false;
+        }
+
         // ---------------- UI event and movement handlers ----------------
 
         void UpdateStatus()
@@ -904,7 +935,9 @@ namespace CanoScanControlPanel
         void ReferenceHomeClicked()
         {
             if (moving || scanning || h == new IntPtr(-1)) return;
-            if (HomeSensorAtHome())
+            byte[] pre;
+            if (!ReadStatusChecked(4, out pre)) { lblState.Text = "State: status read failed; no move sent"; return; }
+            if (pre[1] == 0)
             {
                 lastHomeSensorAtHome = true;
                 positionTrusted = true;
@@ -912,10 +945,7 @@ namespace CanoScanControlPanel
                 lblState.Text = "State: already at home (home sensor)";
                 return;
             }
-            byte[] st0;
-            if (!ReadStatusChecked(4, out st0)) { lblState.Text = "State: status read failed; no move sent"; return; }
-            if (st0[0] != 0x00 && st0[0] != 0x1F) { lblState.Text = "State: scanner busy; wait before homing"; return; }
-            if (!SetMoveCurveAndMotor()) { lblState.Text = "State: home setup failed; no move sent"; return; }
+            if (pre[0] != 0x00 && pre[0] != 0x1F) { lblState.Text = "State: scanner busy; wait before homing"; return; }
 
             positionTrusted = false;
             moving = true;
@@ -923,37 +953,18 @@ namespace CanoScanControlPanel
             lblState.Text = "State: sensor-guided homing...";
             Application.DoEvents();
 
-            byte[] cmd = new byte[] { 0x00, 0x00, 0x02, 0x00 };
-            if (!CmdOut(0x0071, cmd))
+            string detail;
+            bool confirmed = RunSensorHomeCore(delegate(byte[] s)
             {
-                moving = false;
-                lblState.Text = "State: home command failed";
-                UpdateStatus();
-                return;
-            }
-            bool confirmed = false;
-            for (int i = 0; i < 1200; i++)
-            {
-                Thread.Sleep(50);
                 Application.DoEvents();
-                byte[] s;
-                if (!ReadStatusChecked(4, out s)) break;
                 int pos = (s[2] << 8) | s[3];
-                lastKnownPos = pos;
-                lastHomeSensorAtHome = (s[1] == 0);
                 lblPos.Text = "Position: " + pos + " lines  (" + (pos / LinesPerInch).ToString("0.000", CultureInfo.InvariantCulture) + " in)";
-                if (pos == 0 && lastHomeSensorAtHome && (s[0] == 0x00 || s[0] == 0x1F))
-                {
-                    confirmed = true;
-                    positionTrusted = true;
-                    break;
-                }
-            }
+            }, out detail);
             moving = false;
-            if (confirmed) lblState.Text = "State: home reached (sensor confirmed)";
-            else lblState.Text = "State: home not confirmed; no retry sent (line " + lastKnownPos + ")";
+            if (confirmed) positionTrusted = true;
             UpdateStatus();
             if (confirmed) lblState.Text = "State: Idle at home (sensor confirmed)";
+            else lblState.Text = "State: " + detail;
         }
 
         static int LoadBottomLimit()
@@ -1214,6 +1225,8 @@ namespace CanoScanControlPanel
         void ScanWorker(ScanJob job)
         {
             bool success = false;
+            bool homeConfirmed = false;
+            string homeDetail = "";
             string error = null;
             int linesDone = 0;
             int width = job.Width;
@@ -1360,6 +1373,23 @@ namespace CanoScanControlPanel
                     success = true;
                 }
                 else success = true;
+
+                PostScanProgress(99, "Returning carriage home...", "Auto-homing carriage with sensor...");
+                homeConfirmed = RunSensorHomeCore(delegate(byte[] s)
+                {
+                    int pos = (s[2] << 8) | s[3];
+                    bool atHome = (s[1] == 0);
+                    try
+                    {
+                        BeginInvoke((Action)delegate
+                        {
+                            if (IsDisposed) return;
+                            lblPos.Text = "Position: " + pos + " lines  (" + (pos / LinesPerInch).ToString("0.000", CultureInfo.InvariantCulture) + " in)";
+                            lblState.Text = "State: auto-homing carriage... " + (atHome ? "(sensor at home)" : "(sensor away)");
+                        });
+                    }
+                    catch { }
+                }, out homeDetail);
             }
             catch (OperationCanceledException)
             {
@@ -1373,7 +1403,7 @@ namespace CanoScanControlPanel
             {
                 try
                 {
-                    BeginInvoke((Action)delegate { FinishScanJob(job, success, error, linesDone); });
+                    BeginInvoke((Action)delegate { FinishScanJob(job, success, error, linesDone, homeConfirmed, homeDetail); });
                 }
                 catch { }
             }
@@ -1430,25 +1460,41 @@ namespace CanoScanControlPanel
             lblProgress.Text = info;
         }
 
-        void FinishScanJob(ScanJob job, bool success, string error, int linesDone)
+        void FinishScanJob(ScanJob job, bool success, string error, int linesDone, bool homeConfirmed, string homeDetail)
         {
             scanning = false;
             moving = false;
             cancelScanRequested = false;
-            positionTrusted = false;
+            positionTrusted = homeConfirmed;
+            if (success && !job.IsPreview)
+            {
+                try
+                {
+                    picPreview.Image = null;
+                    if (previewBitmap != null) { try { previewBitmap.Dispose(); } catch { } previewBitmap = null; }
+                    if (File.Exists(job.OutputPath))
+                    {
+                        previewBitmap = new Bitmap(job.OutputPath);
+                        picPreview.Image = previewBitmap;
+                        picPreview.Invalidate();
+                    }
+                }
+                catch { }
+            }
             SetEnabledState();
             if (success)
             {
                 progressBar.Value = 100;
+                string homeText = homeConfirmed ? " Carriage returned home." : " Auto-home not confirmed (" + homeDetail + "); use Sensor Home.";
                 if (job.IsPreview)
                 {
-                    lblProgress.Text = "Live preview finished. Use Sensor Home to return to line 0 before another scan.";
+                    lblProgress.Text = "Live preview finished." + homeText;
                     lblPreviewInfo.Text = "Preview complete: 150 dpi, " + job.Width + " x " + job.Lines;
                     lblSaved.Text = "Preview is live and not saved.";
                 }
                 else
                 {
-                    lblProgress.Text = "Capture finished. Use Sensor Home to return to line 0 before another scan.";
+                    lblProgress.Text = "Capture finished." + homeText;
                     lblSaved.Text = "Saved: " + job.OutputPath;
                     lblPreviewInfo.Text = "Capture complete: " + job.Dpi + " dpi, " + job.Width + " x " + job.Lines;
                 }

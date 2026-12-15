@@ -15,6 +15,14 @@ $source = Join-Path $PSScriptRoot "CanoScanControlPanel.cs"
 $out = Join-Path $OutDir "CanoScanControlPanel.exe"
 & $csc /nologo /platform:x64 /optimize+ /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:"$out" "$source"
 if ($LASTEXITCODE -ne 0) {
-    throw "Compilation failed with exit code $LASTEXITCODE"
+    throw "Control panel compilation failed with exit code $LASTEXITCODE"
 }
 Write-Output "Built $out"
+
+$launcherSource = Join-Path $PSScriptRoot "FoxitNativeLauncher.cs"
+$launcherOut = Join-Path $OutDir "FoxitNativeLauncher.exe"
+& $csc /nologo /platform:x86 /optimize+ /target:winexe /out:"$launcherOut" "$launcherSource"
+if ($LASTEXITCODE -ne 0) {
+    throw "Foxit launcher compilation failed with exit code $LASTEXITCODE"
+}
+Write-Output "Built $launcherOut"

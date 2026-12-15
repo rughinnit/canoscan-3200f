@@ -55,10 +55,31 @@ The build creates `CanoScanControlPanel.exe` beside `firmware-0054.bin` and `bot
 - The firmware file `firmware-0054.bin` is 39,492 bytes. MD5 hex: `ff0cae403c646b9ae089dc2670379d64`; MD5 base64: `/wyuQDxka5rgidwmcDedZA==`.
 - The firmware was extracted from Canon `CNQL1210.DLL` (ScanGear 8.5.1.1) at offset `0x3a8c0`, length `0x9a44`.
 
+## Native scanning from Foxit PDF Editor and other TWAIN applications
+
+The installed Canon TWAIN data source (`C:\Windows\twain_32\CNQ3200`, "CanoScan 3200/3200F") is 32-bit and matches the 32-bit Foxit PDF Editor installation. On Windows 11 x64 the Canon ScanGear stack needs two in-process compatibility fixes to open the scanner:
+
+- `IsWow64Process` is forced to the 32-bit in-process STI path instead of the failing WOW64 path.
+- `sti!RpcStiApiLockDevice` is bypassed because the STI/WIA lock manager reports the self-signed installed device as offline.
+- `C:\Windows\twain_32\CNQ3200` is added to the process PATH so Canon TWAIN DLLs resolve.
+
+`FoxitNativeLauncher.exe` starts Foxit with those fixes applied in memory and adds the Canon TWAIN folder to PATH. No Foxit files or Windows system files are modified. The `sti!RpcStiApiLockDevice` offset (`0x2A67C`) is specific to the installed 32-bit `sti.dll` build; the log at `%TEMP%\opencode\foxit-native-launcher.log` reports whether both patches applied.
+
+Usage:
+
+1. Close `CanoScanControlPanel.exe` while scanning from Foxit; direct USB access is exclusive.
+2. Start Foxit through the `Foxit PDF Editor (Native Scan)` shortcut or `FoxitNativeLauncher.exe`.
+3. In Foxit choose Home -> From Scanner -> Scan, select `CanoScan 3200/3200F`, and click Scan.
+4. The official ScanGear CS interface opens inside Foxit; click Scan there to create the PDF page directly in Foxit.
+
+Verified: Foxit PDF Editor 12.1.1 (32-bit) opened ScanGear CS through the installed Canon TWAIN source and produced `Untitled.pdf` with the scanned page. Color mode still shows the red-channel artifacts from the scanner hardware.
+
 ## Repository layout
 
 - `CanoScanControlPanel.cs` - panel source.
 - `CanoScanControlPanel.exe` - built panel binary.
+- `FoxitNativeLauncher.cs` - Foxit TWAIN compatibility launcher source.
+- `FoxitNativeLauncher.exe` - built 32-bit launcher that applies the Canon TWAIN compatibility fixes in Foxit's process.
 - `firmware-0054.bin` - scanner firmware dependency.
 - `bottom-limit.txt` - calibrated bottom limit in lines (`29976`).
 - `build.ps1` - build script using the .NET Framework C# compiler.

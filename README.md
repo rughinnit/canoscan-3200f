@@ -22,7 +22,7 @@ Read the full text in [DISCLAIMER.md](DISCLAIMER.md) before running any motor, s
 - Full captures: 150 dpi (1240 x 1754) and 300 dpi (2480 x 3508) grayscale BMP saved under `Pictures\Scans`.
 - Carriage safety: scans start only at confirmed home (line 0 plus home sensor). The panel does not send an open-loop relative move home after a scan. After a scan, position is marked unverified and movement buttons stay disabled until the home sensor confirms line 0, or the reference sensor-guided home command (`0x71` with move ramp and motor level) is used.
 - Preview resolution: the SANE reference notes list 150/300/600/1200 dpi scans as working and 75 dpi as non-functional/buggy. A 75 dpi hardware test produced a garbled image and an invalid carriage position, so the panel uses 150 dpi for live preview instead of 75 dpi.
-- Color channels: blue and green grayscale channels produce clean page images. On the tested unit the red channel returns banded data with no page detail, so true RGB output is not validated. Color capture remains selectable but is expected to show red-channel artifacts until the red optical/analog path is repaired or the color setup is resolved.
+- Channels: both preview and capture expose Grayscale (Blue channel), Grayscale (Green channel), Grayscale (Red channel), and Color (RGB). Blue and green produce clean page images. On the tested unit the red channel returns banded data with no page detail, so red grayscale and RGB output show red-channel artifacts until the red optical/analog path is repaired or the color setup is resolved.
 
 ## Building
 

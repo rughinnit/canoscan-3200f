@@ -244,7 +244,7 @@ namespace CanoScanControlPanel
 
             cboPreviewMode = new ComboBox();
             cboPreviewMode.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboPreviewMode.Items.AddRange(new object[] { "Grayscale (Blue channel)", "Grayscale (Green channel)" });
+            cboPreviewMode.Items.AddRange(new object[] { "Grayscale (Blue channel)", "Grayscale (Green channel)", "Grayscale (Red channel)", "Color (RGB)" });
             cboPreviewMode.SelectedIndex = 0;
             cboPreviewMode.Location = new Point(130, 22);
             cboPreviewMode.Size = new Size(220, 24);
@@ -266,7 +266,7 @@ namespace CanoScanControlPanel
             scanBox.Controls.Add(btnStop);
 
             Label prevNote = new Label();
-            prevNote.Text = "150 dpi live preview paints rows as the carriage moves; scans require home.";
+            prevNote.Text = "150 dpi live preview paints rows; red/color may show red-channel artifacts.";
             prevNote.AutoSize = true;
             prevNote.Location = new Point(14, 94);
             prevNote.ForeColor = Color.DimGray;
@@ -281,7 +281,7 @@ namespace CanoScanControlPanel
 
             cboCaptureMode = new ComboBox();
             cboCaptureMode.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboCaptureMode.Items.AddRange(new object[] { "Grayscale (Blue channel)", "Grayscale (Green channel)", "Color (RGB)" });
+            cboCaptureMode.Items.AddRange(new object[] { "Grayscale (Blue channel)", "Grayscale (Green channel)", "Grayscale (Red channel)", "Color (RGB)" });
             cboCaptureMode.SelectedIndex = 0;
             cboCaptureMode.Location = new Point(130, 122);
             cboCaptureMode.Size = new Size(172, 24);
@@ -1112,6 +1112,7 @@ namespace CanoScanControlPanel
         {
             if (cbo.SelectedIndex == 0) return 2; // blue channel grayscale
             if (cbo.SelectedIndex == 1) return 1; // green channel grayscale
+            if (cbo.SelectedIndex == 2) return 0; // red channel grayscale
             return 3; // color RGB
         }
 
@@ -1154,7 +1155,7 @@ namespace CanoScanControlPanel
             job.Width = dpi == 300 ? 2480 : 1240;
             job.Lines = dpi == 300 ? 3508 : 1754;
             job.ScanLines = job.Lines;
-            string modeName = code == 3 ? "color" : (code == 2 ? "blue" : "green");
+            string modeName = code == 3 ? "color" : (code == 2 ? "blue" : (code == 1 ? "green" : "red"));
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Scans");
             Directory.CreateDirectory(dir);
             job.OutputPath = Path.Combine(dir, "scan-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + dpi + "dpi-" + modeName + ".bmp");

@@ -4,8 +4,6 @@ Native Windows 11 x64 control panel and direct USB driver work for the Canon Can
 
 Repository: https://github.com/rughinnit/canoscan-3200f
 
-SSH remote: `git@github.com:rughinnit/canoscan-3200f.git`
-
 ## Disclaimer
 
 This software controls real scanner hardware directly, including motor movement, lamp control, firmware upload, and bulk image transfer. It is provided "as is", without warranty of any kind. You use it entirely at your own risk.

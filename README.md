@@ -24,7 +24,7 @@ Read the full text in [DISCLAIMER.md](DISCLAIMER.md) before running any motor, s
 - Carriage safety: scans start only at confirmed home (line 0 plus home sensor). The panel does not send an open-loop relative move home after a scan. If auto-home or manual Sensor Home cannot confirm home, position is marked unverified and movement buttons stay disabled until the home sensor confirms line 0.
 - DPI choices: the panel exposes 150 and 300 dpi, both verified on hardware. The reference also lists 75, 600, and 1200 dpi; 75 dpi is marked non-functional/buggy and is intentionally excluded, while 600/1200 dpi need extra parameter tables and CCD/line handling that are not ported yet.
 - Preview resolution: the SANE reference notes list 150/300/600/1200 dpi scans as working and 75 dpi as non-functional/buggy. A 75 dpi hardware test produced a garbled image and an invalid carriage position, so the panel uses 150 dpi for live preview instead of 75 dpi.
-- Channels: both preview and capture expose Grayscale (Blue channel), Grayscale (Green channel), Grayscale (Red channel), and Color (RGB). Blue and green produce clean page images. On the tested unit the red channel returns banded data with no page detail, so red grayscale and RGB output show red-channel artifacts until the red optical/analog path is repaired or the color setup is resolved.
+- Channels: both preview and capture expose Grayscale (Blue channel), Grayscale (Green channel), Grayscale (Red channel), Color (RGB), and Color (estimated RGB). Blue and green produce clean page images. On the tested unit the red channel returns banded data with no page detail, so red grayscale and raw RGB output show red-channel artifacts until the red optical/analog path is repaired or the color setup is resolved. Color (estimated RGB) ignores the broken red plane and rebuilds it from the clean green and white-balanced blue planes (`B_wb = B * 1.047`, `R = (G + B_wb) / 2`); this produces a clean, readable image without red bands, but true red-only hues are approximated, so red ink/headings tend toward dark neutral gray.
 
 ## Building
 
@@ -74,8 +74,15 @@ Usage:
 
 Verified: Foxit PDF Editor 12.1.1 (32-bit) opened ScanGear CS through the installed Canon TWAIN source and produced `Untitled.pdf` with the scanned page. Color mode still shows the red-channel artifacts from the scanner hardware.
 
+## New computer installation
+
+See [SETUP.md](SETUP.md) for the complete clean-install procedure: install the included self-signed x64 Canon CNQ3200 driver package with `setup\install-driver.ps1`, run the control panel so firmware 0054 boots, and use `FoxitNativeLauncher.exe` for native TWAIN scanning from 32-bit applications such as Foxit PDF Editor 12.
+
 ## Repository layout
 
+- `SETUP.md` - new Windows 11 x64 computer installation and usage instructions.
+- `setup/install-driver.ps1` - elevated installer for the included x64 Canon CNQ3200 driver package, signing trust, and TWAIN PATH entry.
+- `driver/canon-x64-build/` - rebuilt x64 CNQ3200 INF package with its locally signed catalog, public test certificate, and Canon ScanGear 8.5.1.1 driver files.
 - `CanoScanControlPanel.cs` - panel source.
 - `CanoScanControlPanel.exe` - built panel binary.
 - `FoxitNativeLauncher.cs` - Foxit TWAIN compatibility launcher source.

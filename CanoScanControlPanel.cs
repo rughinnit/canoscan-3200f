@@ -244,7 +244,7 @@ namespace CanoScanControlPanel
 
             cboPreviewMode = new ComboBox();
             cboPreviewMode.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboPreviewMode.Items.AddRange(new object[] { "Grayscale (Blue channel)", "Grayscale (Green channel)", "Grayscale (Red channel)", "Color (RGB)" });
+            cboPreviewMode.Items.AddRange(new object[] { "Grayscale (Blue channel)", "Grayscale (Green channel)", "Grayscale (Red channel)", "Color (RGB)", "Color (estimated RGB)" });
             cboPreviewMode.SelectedIndex = 0;
             cboPreviewMode.Location = new Point(130, 22);
             cboPreviewMode.Size = new Size(220, 24);
@@ -266,7 +266,7 @@ namespace CanoScanControlPanel
             scanBox.Controls.Add(btnStop);
 
             Label prevNote = new Label();
-            prevNote.Text = "150 dpi live preview paints rows; red/color may show red-channel artifacts.";
+            prevNote.Text = "150 dpi live preview; estimated RGB rebuilds missing red from green+blue.";
             prevNote.AutoSize = true;
             prevNote.Location = new Point(14, 94);
             prevNote.ForeColor = Color.DimGray;
@@ -281,7 +281,7 @@ namespace CanoScanControlPanel
 
             cboCaptureMode = new ComboBox();
             cboCaptureMode.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboCaptureMode.Items.AddRange(new object[] { "Grayscale (Blue channel)", "Grayscale (Green channel)", "Grayscale (Red channel)", "Color (RGB)" });
+            cboCaptureMode.Items.AddRange(new object[] { "Grayscale (Blue channel)", "Grayscale (Green channel)", "Grayscale (Red channel)", "Color (RGB)", "Color (estimated RGB)" });
             cboCaptureMode.SelectedIndex = 0;
             cboCaptureMode.Location = new Point(130, 122);
             cboCaptureMode.Size = new Size(172, 24);
@@ -1124,7 +1124,12 @@ namespace CanoScanControlPanel
             if (cbo.SelectedIndex == 0) return 2; // blue channel grayscale
             if (cbo.SelectedIndex == 1) return 1; // green channel grayscale
             if (cbo.SelectedIndex == 2) return 0; // red channel grayscale
-            return 3; // color RGB
+            return 3; // color RGB or estimated RGB
+        }
+
+        bool SelectedEstimateRed(ComboBox cbo)
+        {
+            return cbo.SelectedIndex == 4;
         }
 
         void StartPreviewClicked()
@@ -1144,6 +1149,7 @@ namespace CanoScanControlPanel
             job.Width = 1240;
             job.Lines = 1754;
             job.ScanLines = job.Lines;
+            job.EstimateRed = SelectedEstimateRed(cboPreviewMode);
             job.OutputPath = null;
             StartScanJob(job);
         }
@@ -1166,7 +1172,8 @@ namespace CanoScanControlPanel
             job.Width = dpi == 300 ? 2480 : 1240;
             job.Lines = dpi == 300 ? 3508 : 1754;
             job.ScanLines = job.Lines;
-            string modeName = code == 3 ? "color" : (code == 2 ? "blue" : (code == 1 ? "green" : "red"));
+            job.EstimateRed = SelectedEstimateRed(cboCaptureMode);
+            string modeName = code == 3 ? (job.EstimateRed ? "estcolor" : "color") : (code == 2 ? "blue" : (code == 1 ? "green" : "red"));
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Scans");
             Directory.CreateDirectory(dir);
             job.OutputPath = Path.Combine(dir, "scan-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + dpi + "dpi-" + modeName + ".bmp");
@@ -1189,6 +1196,7 @@ namespace CanoScanControlPanel
             public int Width;
             public int Lines;
             public int ScanLines;
+            public bool EstimateRed;
             public string OutputPath;
         }
 
@@ -1318,11 +1326,29 @@ namespace CanoScanControlPanel
                                 int rowBase = linesDone * rowStride;
                                 if (code == 3)
                                 {
-                                    for (int x = 0; x < width; x++)
+                                    if (job.EstimateRed)
                                     {
-                                        bgrImage[rowBase + x * 3] = lineBuf[2 * width + x];
-                                        bgrImage[rowBase + x * 3 + 1] = lineBuf[width + x];
-                                        bgrImage[rowBase + x * 3 + 2] = lineBuf[x];
+                                        // Rebuild missing red from clean green and white-balanced blue planes.
+                                        for (int x = 0; x < width; x++)
+                                        {
+                                            int g = lineBuf[width + x];
+                                            int b = lineBuf[2 * width + x];
+                                            int bw = b + (b * 12) / 256; // approx 1.047 white balance gain
+                                            if (bw > 255) bw = 255;
+                                            int r = (g + bw) / 2;
+                                            bgrImage[rowBase + x * 3] = (byte)bw;
+                                            bgrImage[rowBase + x * 3 + 1] = (byte)g;
+                                            bgrImage[rowBase + x * 3 + 2] = (byte)r;
+                                        }
+                                    }
+                                    else
+                                    {
+                                        for (int x = 0; x < width; x++)
+                                        {
+                                            bgrImage[rowBase + x * 3] = lineBuf[2 * width + x];
+                                            bgrImage[rowBase + x * 3 + 1] = lineBuf[width + x];
+                                            bgrImage[rowBase + x * 3 + 2] = lineBuf[x];
+                                        }
                                     }
                                 }
                                 else

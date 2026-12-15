@@ -31,7 +31,7 @@ This is hardware-specific and may not affect every CanoScan 3200F. Before assumi
 - Carriage safety: scans start only at confirmed home (line 0 plus home sensor). The panel does not send an open-loop relative move home after a scan. If auto-home or manual Sensor Home cannot confirm home, position is marked unverified and movement buttons stay disabled until the home sensor confirms line 0.
 - DPI choices: the panel exposes 150 and 300 dpi, both verified on hardware. The reference also lists 75, 600, and 1200 dpi; 75 dpi is marked non-functional/buggy and is intentionally excluded, while 600/1200 dpi need extra parameter tables and CCD/line handling that are not ported yet.
 - Preview resolution: the SANE reference notes list 150/300/600/1200 dpi scans as working and 75 dpi as non-functional/buggy. A 75 dpi hardware test produced a garbled image and an invalid carriage position, so the panel uses 150 dpi for live preview instead of 75 dpi.
-- Channels: both preview and capture expose Grayscale (Blue channel), Grayscale (Green channel), Grayscale (Red channel), Color (RGB), and Color (estimated RGB). Blue and green produce clean page images. On the tested unit the red channel returns banded data with no page detail, so red grayscale and raw RGB output show red-channel artifacts until the red optical/analog path is repaired or the color setup is resolved. Color (estimated RGB) ignores the broken red plane and rebuilds it from the clean green and white-balanced blue planes (`B_wb = B * 1.047`, `R = (G + B_wb) / 2`); this produces a clean, readable image without red bands, but true red-only hues are approximated, so red ink/headings tend toward dark neutral gray.
+- Channels: both preview and capture expose Grayscale (Blue channel), Grayscale (Green channel), Grayscale (Red channel), Color (RGB), and Color (estimated RGB). Blue and green produce clean page images. On the tested unit the red channel returns banded data with no page detail, so red grayscale and raw RGB output show red-channel artifacts until the red optical/analog path is repaired or the color setup is resolved. Color (estimated RGB) ignores the broken red plane and rebuilds it from the clean green and white-balanced blue planes (`B_wb = B * 1.047`, `R = (G + B_wb) / 2` for the direct USB pipeline; the native Foxit hook uses `B_wb = B * 237 / 256`, `R = (G + B_wb) / 2`). This produces a clean, neutral, readable image without red bands, but true red-only hues are approximated, so red ink/headings tend toward dark neutral gray.
 
 ## Building
 
@@ -72,19 +72,22 @@ The installed Canon TWAIN data source (`C:\Windows\twain_32\CNQ3200`, "CanoScan 
 
 `FoxitNativeLauncher.exe` starts Foxit with those fixes applied in memory and adds the Canon TWAIN folder to PATH. It has two selectable color modes:
 
-- Estimated RGB (default, and the `FoxitNative Scan - Estimated RGB` shortcut): installs a `GlobalLock` hook in Foxit so large 24-bit BI_RGB scan DIBs returned by Canon TWAIN have the Red plane rebuilt from Green and white-balanced Blue using the same control-panel formula (`B_wb = B * 1.047`, `R = (G + B_wb) / 2`). Grayscale and non-DIB allocations are left unchanged.
-- Raw native RGB (`--raw` argument, and the `FoxitNative Scan - Raw RGB` shortcut): skips the estimated-RGB hook so the original Canon TWAIN color output is passed to Foxit untouched, including the faulty red channel.
+- Estimated RGB (default): installs a `GlobalLock` hook in Foxit so large 24-bit BI_RGB scan DIBs returned by Canon TWAIN have the Red plane rebuilt from Green and white-balanced Blue using native Canon TWAIN white balance (`B_wb = B * 237 / 256`, `R = (G + B_wb) / 2`). Grayscale and non-DIB allocations are left unchanged.
+- Raw native RGB: skips the estimated-RGB hook so the original Canon TWAIN color output is passed to Foxit untouched, including the faulty red channel.
+
+When launched normally, `FoxitNativeLauncher.exe` shows a mode selection dialog where the user picks Estimated RGB or Raw RGB for that Foxit session; the last choice is remembered as the default. Command-line `--estimated` and `--raw` flags bypass the dialog for automation.
 
 No Foxit files or Windows system files are modified. The `sti!RpcStiApiLockDevice` offset (`0x2A67C`) is specific to the installed 32-bit `sti.dll` build; the log at `%TEMP%\opencode\foxit-native-launcher.log` reports the launch mode and whether all patches applied.
 
 Usage:
 
 1. Close `CanoScanControlPanel.exe` while scanning from Foxit; direct USB access is exclusive.
-2. Start Foxit through the `Foxit PDF Editor (Native Scan)` shortcut or `FoxitNativeLauncher.exe`.
-3. In Foxit choose Home -> From Scanner -> Scan, select `CanoScan 3200/3200F`, and click Scan.
-4. The official ScanGear CS interface opens inside Foxit; click Scan there to create the PDF page directly in Foxit.
+2. Start Foxit through the `Foxit Native Scan` shortcut or `FoxitNativeLauncher.exe`.
+3. In the Foxit Native Scan dialog choose `Estimated RGB` or `Raw RGB`, then click `Launch Foxit`.
+4. In Foxit choose Home -> From Scanner -> Scan, select `CanoScan 3200/3200F`, and click Scan.
+5. The official ScanGear CS interface opens inside Foxit; click Scan there to create the PDF page directly in Foxit.
 
-Verified: Foxit PDF Editor 12.1.1 (32-bit) opened ScanGear CS through the installed Canon TWAIN source and produced `Untitled.pdf` with the scanned page. Color mode still shows the red-channel artifacts from the scanner hardware.
+Verified: Foxit PDF Editor 12.1.1 (32-bit) opened ScanGear CS through the installed Canon TWAIN source and produced `Untitled.pdf` with the scanned page. Estimated RGB output was verified against a real Canon TWAIN DIB with neutral channel means and exact estimated-RGB values; raw mode leaves the DIB untouched.
 
 ## New computer installation
 

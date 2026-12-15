@@ -68,7 +68,7 @@ The tested scanner unit may have a hardware fault in its red channel (red CCD li
 Because the red CCD/analog channel on the tested scanner may be faulty and returns banded garbage with no page detail, estimated RGB is applied in both the control panel and the native Foxit TWAIN path:
 
 - Control panel: `Color (estimated RGB)` in both preview and capture.
-- Foxit native path: `FoxitNativeLauncher.exe` defaults to estimated RGB and installs an in-memory `GlobalLock` hook that rewrites large 24-bit BI_RGB scan DIBs returned by Canon TWAIN with the same estimated-RGB formula. Grayscale and non-scan allocations are not modified. Pass `--raw` (or use the `FoxitNative Scan - Raw RGB` shortcut) to keep the untouched native Canon RGB output instead.
+- Foxit native path: `FoxitNativeLauncher.exe` shows a mode dialog where the user selects Estimated RGB (default) or Raw RGB for that launch. Estimated RGB installs an in-memory `GlobalLock` hook that rewrites large 24-bit BI_RGB scan DIBs returned by Canon TWAIN with native white balance `B_wb = B * 237 / 256` and `R = (G + B_wb) / 2`. Grayscale and non-scan allocations are not modified. Raw RGB skips the hook and keeps the untouched native Canon RGB output. The last choice is remembered as the dialog default; `--estimated` and `--raw` command-line flags bypass the dialog for automation.
 
 The panel provides `Color (estimated RGB)` in both preview and capture:
 

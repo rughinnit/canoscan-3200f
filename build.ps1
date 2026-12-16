@@ -18,11 +18,3 @@ if ($LASTEXITCODE -ne 0) {
     throw "Control panel compilation failed with exit code $LASTEXITCODE"
 }
 Write-Output "Built $out"
-
-$launcherSource = Join-Path $PSScriptRoot "FoxitNativeLauncher.cs"
-$launcherOut = Join-Path $OutDir "FoxitNativeLauncher.exe"
-& $csc /nologo /platform:x86 /optimize+ /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll /out:"$launcherOut" "$launcherSource"
-if ($LASTEXITCODE -ne 0) {
-    throw "Foxit launcher compilation failed with exit code $LASTEXITCODE"
-}
-Write-Output "Built $launcherOut"

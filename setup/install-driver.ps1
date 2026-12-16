@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$DriverDir = (Join-Path $PSScriptRoot "..\driver\canon-x64-build")
 )
 
@@ -60,4 +60,14 @@ foreach ($dv in $devs) {
 }
 Write-Output ("TWAIN folder exists: {0}" -f (Test-Path "C:\Windows\twain_32\CNQ3200\cisds.ds"))
 Write-Output ("Canon ScanGear registry exists: {0}" -f (Test-Path "HKLM:\SOFTWARE\WOW6432Node\Canon\ScanGear\8.5\Devices\CNQ3200"))
+Write-Output "=== Installing patched ScanGear TWAIN data source ==="
+$twainDir = "C:\Windows\twain_32\CNQ3200"
+$proxy = Join-Path $PSScriptRoot "..\native\cisds_proxy.ds"
+if (-not (Test-Path -LiteralPath $proxy)) { throw "Missing patched proxy: $proxy" }
+$cisds = Join-Path $twainDir "cisds.ds"
+$backup = Join-Path $twainDir "cisds_original.ds"
+if (-not (Test-Path -LiteralPath $cisds)) { throw "Canon TWAIN files were not copied to $twainDir. Connect the scanner and rerun." }
+if (-not (Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $cisds -Destination $backup -Force; Write-Output "Backed up original cisds.ds to $backup" }
+Copy-Item -LiteralPath $proxy -Destination $cisds -Force
+Write-Output "Installed patched cisds.ds"
 Write-Output "Done. Open a new PowerShell window or sign out/in before relying on the updated machine PATH."

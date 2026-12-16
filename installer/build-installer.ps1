@@ -1,0 +1,59 @@
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+$stage = Join-Path $PSScriptRoot "stage"
+$zip = Join-Path $PSScriptRoot "payload.zip"
+$setupSource = Join-Path $PSScriptRoot "CanoScan3200FSetup.cs"
+$manifest = Join-Path $PSScriptRoot "installer.manifest"
+$setupOut = Join-Path $root "CanoScan3200F-Setup.exe"
+
+# Build the native TWAIN proxy if needed.
+$proxy = Join-Path $root "native\cisds_proxy.ds"
+if (-not (Test-Path $proxy)) {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "native\build-native.ps1")
+    if ($LASTEXITCODE -ne 0) { throw "Native TWAIN proxy build failed." }
+}
+# Build the control panel.
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "build.ps1")
+if ($LASTEXITCODE -ne 0) { throw "Control panel build failed." }
+
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+if (Test-Path $zip) { Remove-Item $zip -Force }
+New-Item -ItemType Directory -Path (Join-Path $stage "panel"), (Join-Path $stage "driver"), (Join-Path $stage "native") -Force | Out-Null
+
+# Panel payload
+$panelFiles = @(
+    "CanoScanControlPanel.exe", "firmware-0054.bin", "bottom-limit.txt",
+    "README.md", "SETUP.md", "DISCLAIMER.md", "LICENSE", "THIRD_PARTY_NOTICES.md"
+)
+foreach ($f in $panelFiles) {
+    $src = Join-Path $root $f
+    if (-not (Test-Path $src)) { throw "Missing panel file: $f" }
+    Copy-Item -LiteralPath $src -Destination (Join-Path $stage "panel\$f") -Force
+}
+
+# Driver package payload
+Copy-Item -Path (Join-Path $root "driver\canon-x64-build\*") -Destination (Join-Path $stage "driver") -Recurse -Force
+
+# Native patched TWAIN data source
+Copy-Item -LiteralPath $proxy -Destination (Join-Path $stage "native\cisds_proxy.ds") -Force
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
+
+$csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (-not (Test-Path $csc)) { $csc = "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" }
+$args = @(
+    "/nologo", "/platform:x64", "/optimize+", "/target:winexe",
+    "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll",
+    "/r:System.IO.Compression.dll", "/r:System.IO.Compression.FileSystem.dll",
+    "/r:System.Core.dll", "/r:System.dll",
+    "/win32manifest:$manifest",
+    "/resource:$zip,payload.zip",
+    "/resource:$(Join-Path $root 'LICENSE'),LICENSE",
+    "/resource:$(Join-Path $root 'THIRD_PARTY_NOTICES.md'),THIRD_PARTY_NOTICES.md",
+    "/out:$setupOut",
+    $setupSource
+)
+& $csc @args
+if ($LASTEXITCODE -ne 0) { throw "Installer compilation failed with exit code $LASTEXITCODE" }
+Write-Output ("Built " + $setupOut + " (" + [math]::Round((Get-Item $setupOut).Length / 1MB, 2) + " MB)")

@@ -2,3 +2,9 @@
 obj/
 bin/
 .vs/
+*.obj
+*.lib
+*.exp
+installer/stage/
+installer/payload.zip
+native/proxy_local_test.exe

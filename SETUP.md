@@ -40,11 +40,11 @@ The installer offers a `Launch Control Panel` button when finished; otherwise st
 - `Start Live Preview (150 dpi)` streams and paints rows as the carriage moves, then automatically returns the carriage home.
 - `Capture Full A4 Page to BMP` saves 150 or 300 dpi captures to `%USERPROFILE%\Pictures\Scans` and displays the saved image in the preview window, then returns home.
 - The bottom of the control panel window shows a bold red warning: close the control panel before scanning with ScanGear or another TWAIN/WIA application. Only one program can use the scanner at a time.
-- `Advanced settings...` exposes optional fine color controls and vertical strip repair; see "Optional fine controls and strip repair" below.
+- `Advanced settings...` opens a modeless live dialog for optional fine color controls and vertical strip repair. Keep it open while a control panel live preview runs: changes apply immediately to the preview and save automatically. Close the dialog and the control panel before using ScanGear or another TWAIN application. See "Optional fine controls and strip repair" below.
 
 ## Step 3: Scan from any 32-bit TWAIN application
 
-Close `CanoScanControlPanel.exe` before scanning from ScanGear or another TWAIN application, because direct USB access is exclusive. If the control panel is still open, the ScanGear popup displays an explicit warning naming `CanoScanControlPanel`; close it and retry the scan.
+Close `CanoScanControlPanel.exe` completely before scanning from ScanGear or another TWAIN application, because direct USB access is exclusive. Do not open ScanGear while the control panel (or its Advanced settings dialog) is open, and do not try to tune settings from the control panel while ScanGear is running. Tune and verify settings in the panel's live preview with the TWAIN app closed, then close the panel and use the TWAIN app with the saved settings. If the control panel is still open, the ScanGear popup or blocking warning tells you to close it and retry.
 
 1. Start any 32-bit TWAIN scanning application (for example Foxit PDF Editor 12: Home -> From Scanner -> Scan).
 2. Select `CanoScan 3200/3200F` as the scanner and click `Scan`.
@@ -93,7 +93,7 @@ Estimated RGB produces a clean neutral image without red bands, but true red-onl
 
 All corrections in this section are optional and selectable. The defaults enable the improved fine color estimate and calibrated strip repair for this scanner unit; each can be disabled independently.
 
-Open `CanoScan Control Panel` and click `Advanced settings...`:
+Open `CanoScan Control Panel`, click `Advanced settings...`, and leave the modeless dialog open while the preview runs or after it completes. Changes apply in real time: the panel reprocesses the buffered raw preview rows and new incoming rows use the new settings immediately, without rescanning. Settings save automatically. Use the panel preview only for tuning; close the dialog and control panel before scanning with ScanGear or another TWAIN application.
 
 - `Color estimation` (applies only to `Color (estimated RGB)` in the panel and `Estimated RGB` in the patched TWAIN popup):
   - `Enable fine color controls`: default on. When off, the panel uses `B_wb = B * 1.047`, `R = (G + B_wb) / 2` and the TWAIN proxy uses `B_wb = B * 237 / 256`, `R = (G + B_wb) / 2`.
@@ -104,6 +104,6 @@ Open `CanoScan Control Panel` and click `Advanced settings...`:
   - Repair strength 0..100 (default 100).
 - `Reset defaults` restores all compiled defaults.
 
-The patched TWAIN color-mode popup shows `Enable fine color controls` and `Enable vertical strip repair` checkboxes and shares the saved registry settings with the control panel. Settings are stored per-user in `HKCU\Software\CanoScan3200F\ScanSettings`; the installer writes machine defaults to `HKLM\Software\CanoScan3200F\Defaults`.
+The patched TWAIN color-mode popup shows `Enable fine color controls` and `Enable vertical strip repair` checkboxes and uses the saved settings written by the control panel (plus any per-scan checkbox changes). Tune the detailed values in the control panel live preview first with ScanGear closed; close the control panel before scanning from ScanGear or another TWAIN app. Settings are stored per-user in `HKCU\Software\CanoScan3200F\ScanSettings`; the installer writes machine defaults to `HKLM\Software\CanoScan3200F\Defaults`.
 
 The calibrated strip tables and direct-USB stagger compensation were measured on the tested CanoScan 3200F unit. On another unit with different optics or without the vertical band, disable strip repair or use `Auto detect` / `Manual` mode. The red channel hardware fault is not repaired by column interpolation; red-only content in Estimated RGB still appears neutral gray.

@@ -158,6 +158,14 @@ namespace CanoScanControlPanel
             0,0, 14,10, 26,19, 38,30, 54,46, 72,61, 88,74, 104,89, 120,106, 137,125,
             153,143, 168,158, 184,173, 199,190, 215,205, 230,220, 246,236, 255,244
         };
+        static readonly byte[] PanelHLut = BuildLut(PanelHPoints);
+
+        static byte[] BuildLut(int[] pts)
+        {
+            byte[] lut = new byte[256];
+            for (int g = 0; g < 256; g++) lut[g] = (byte)Clamp255(InterpTable(pts, g));
+            return lut;
+        }
 
         static int Clamp255(int v)
         {
@@ -355,7 +363,7 @@ namespace CanoScanControlPanel
         {
             int k = (s.ColorStrength * 256) / 100;
             int alpha = (s.RedBlend * 256) / 100;
-            int d = bAligned - InterpTable(PanelHPoints, g);
+            int d = bAligned - PanelHLut[g];
             int deltaB = (k * d + 128) >> 8;
             int deltaR = (alpha * k * d + 32768) >> 16;
             int tintPart = s.TintMG;
@@ -453,14 +461,16 @@ namespace CanoScanControlPanel
 
     public class AdvancedSettingsForm : Form
     {
+        public event Action<ScanSettings> SettingsChanged;
         CheckBox chkColorFine;
         NumericUpDown nudStrength, nudRedBlend, nudTintMG, nudTintBY, nudBright, nudContrast;
         CheckBox chkStagger;
         CheckBox chkRepair;
         ComboBox cboStripMode;
         NumericUpDown nudStripX, nudStripW, nudStripStrength;
-        Button btnOK, btnCancel, btnReset;
-        public ScanSettings ResultSettings;
+        Button btnClose, btnReset;
+        bool ready;
+        bool updating;
 
         NumericUpDown MakeNud(int x, int y, int min, int max, int value)
         {
@@ -491,10 +501,10 @@ namespace CanoScanControlPanel
             MaximizeBox = false;
             MinimizeBox = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(620, 640);
+            ClientSize = new Size(620, 648);
             Font = new Font("Segoe UI", 9.5f);
 
-            Label title = MakeLabel("Optional image corrections (disable any master switch for original output)", 14, 12);
+            Label title = MakeLabel("Live optional corrections - changes apply to the preview immediately", 14, 12);
             title.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             Controls.Add(title);
 
@@ -583,11 +593,12 @@ namespace CanoScanControlPanel
 
             btnReset = new Button();
             btnReset.Text = "Reset defaults";
-            btnReset.Location = new Point(14, 594);
+            btnReset.Location = new Point(14, 602);
             btnReset.Size = new Size(130, 30);
             btnReset.Click += delegate
             {
                 ScanSettings d = new ScanSettings();
+                updating = true;
                 chkColorFine.Checked = d.ColorFineEnabled;
                 nudStrength.Value = d.ColorStrength;
                 nudRedBlend.Value = d.RedBlend;
@@ -601,53 +612,86 @@ namespace CanoScanControlPanel
                 nudStripX.Value = d.StripX;
                 nudStripW.Value = d.StripWidth;
                 nudStripStrength.Value = d.StripStrength;
+                updating = false;
                 UpdateEnabled();
+                NotifyChanged();
             };
             Controls.Add(btnReset);
 
-            btnOK = new Button();
-            btnOK.Text = "OK";
-            btnOK.Location = new Point(398, 594);
-            btnOK.Size = new Size(100, 30);
-            btnOK.Click += delegate
-            {
-                if (nudStripX.Value + nudStripW.Value > 2479)
-                {
-                    MessageBox.Show(this, "Manual strip X + width must be 2479 or less.", "Advanced scan settings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-                ResultSettings = new ScanSettings();
-                ResultSettings.ColorFineEnabled = chkColorFine.Checked;
-                ResultSettings.ColorStrength = (int)nudStrength.Value;
-                ResultSettings.RedBlend = (int)nudRedBlend.Value;
-                ResultSettings.TintMG = (int)nudTintMG.Value;
-                ResultSettings.TintBY = (int)nudTintBY.Value;
-                ResultSettings.Brightness = (int)nudBright.Value;
-                ResultSettings.Contrast = (int)nudContrast.Value;
-                ResultSettings.StaggerAlign = chkStagger.Checked;
-                ResultSettings.StripRepairEnabled = chkRepair.Checked;
-                ResultSettings.StripMode = cboStripMode.SelectedIndex;
-                ResultSettings.StripX = (int)nudStripX.Value;
-                ResultSettings.StripWidth = (int)nudStripW.Value;
-                ResultSettings.StripStrength = (int)nudStripStrength.Value;
-                DialogResult = DialogResult.OK;
-                Close();
-            };
-            Controls.Add(btnOK);
+            Label closeNote = MakeLabel("Close the control panel before scanning from ScanGear or another TWAIN application.", 14, 576);
+            closeNote.Font = new Font("Segoe UI", 8.5f);
+            closeNote.ForeColor = Color.DimGray;
+            Controls.Add(closeNote);
 
-            btnCancel = new Button();
-            btnCancel.Text = "Cancel";
-            btnCancel.Location = new Point(506, 594);
-            btnCancel.Size = new Size(100, 30);
-            btnCancel.DialogResult = DialogResult.Cancel;
-            Controls.Add(btnCancel);
-            CancelButton = btnCancel;
-            AcceptButton = btnOK;
+            btnClose = new Button();
+            btnClose.Text = "Close";
+            btnClose.Location = new Point(506, 602);
+            btnClose.Size = new Size(100, 30);
+            btnClose.Click += delegate { Close(); };
+            Controls.Add(btnClose);
+            AcceptButton = btnClose;
+            CancelButton = btnClose;
 
-            chkColorFine.CheckedChanged += delegate { UpdateEnabled(); };
-            chkRepair.CheckedChanged += delegate { UpdateEnabled(); };
-            cboStripMode.SelectedIndexChanged += delegate { UpdateEnabled(); };
+            chkColorFine.CheckedChanged += OnControlChanged;
+            nudStrength.ValueChanged += OnControlChanged;
+            nudRedBlend.ValueChanged += OnControlChanged;
+            nudTintMG.ValueChanged += OnControlChanged;
+            nudTintBY.ValueChanged += OnControlChanged;
+            nudBright.ValueChanged += OnControlChanged;
+            nudContrast.ValueChanged += OnControlChanged;
+            chkStagger.CheckedChanged += OnControlChanged;
+            chkRepair.CheckedChanged += OnControlChanged;
+            cboStripMode.SelectedIndexChanged += OnControlChanged;
+            nudStripX.ValueChanged += OnControlChanged;
+            nudStripW.ValueChanged += OnControlChanged;
+            nudStripStrength.ValueChanged += OnControlChanged;
+
             UpdateEnabled();
+            ready = true;
+        }
+
+        void OnControlChanged(object sender, EventArgs e)
+        {
+            if (updating) return;
+            UpdateEnabled();
+            NotifyChanged();
+        }
+
+        void NotifyChanged()
+        {
+            if (!ready) return;
+            ScanSettings s = ReadSettings();
+            if (SettingsChanged != null) SettingsChanged(s);
+        }
+
+        ScanSettings ReadSettings()
+        {
+            ScanSettings s = new ScanSettings();
+            s.ColorFineEnabled = chkColorFine.Checked;
+            s.ColorStrength = (int)nudStrength.Value;
+            s.RedBlend = (int)nudRedBlend.Value;
+            s.TintMG = (int)nudTintMG.Value;
+            s.TintBY = (int)nudTintBY.Value;
+            s.Brightness = (int)nudBright.Value;
+            s.Contrast = (int)nudContrast.Value;
+            s.StaggerAlign = chkStagger.Checked;
+            s.StripRepairEnabled = chkRepair.Checked;
+            s.StripMode = cboStripMode.SelectedIndex;
+            s.StripX = (int)nudStripX.Value;
+            s.StripWidth = (int)nudStripW.Value;
+            s.StripStrength = (int)nudStripStrength.Value;
+            if (s.StripX + s.StripWidth > 2479)
+            {
+                s.StripWidth = 2479 - s.StripX;
+                if (s.StripWidth < 1) s.StripWidth = 1;
+                if (nudStripW.Value != s.StripWidth)
+                {
+                    updating = true;
+                    nudStripW.Value = s.StripWidth;
+                    updating = false;
+                }
+            }
+            return s;
         }
 
         void UpdateEnabled()

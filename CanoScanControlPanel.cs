@@ -101,6 +101,14 @@ namespace CanoScanControlPanel
         Label lblPreviewInfo;
         Bitmap previewBitmap;
         long lastProgressPostMs = 0;
+        AdvancedSettingsForm settingsForm;
+        System.Windows.Forms.Timer settingsTimer;
+        volatile ScanSettings activeSettings;
+        volatile LivePreviewState activePreview;
+        int previewGenerationCounter = 0;
+        object previewRebuildLock = new object();
+        bool previewRebuildBusy = false;
+        bool previewRebuildAgain = false;
 
         public MainForm()
         {
@@ -111,6 +119,7 @@ namespace CanoScanControlPanel
             ClientSize = new Size(924, 738);
             Font = new Font("Segoe UI", 9.5f);
             BackColor = SystemColors.Control;
+            activeSettings = scanSettings.Clone();
 
             Label title = new Label();
             title.Text = "CanoScan 3200F Control Panel";
@@ -269,7 +278,7 @@ namespace CanoScanControlPanel
             scanBox.Controls.Add(btnStop);
 
             Label prevNote = new Label();
-            prevNote.Text = "150 dpi preview; Advanced settings control color estimation and strip repair.";
+            prevNote.Text = "150 dpi preview; Advanced settings apply live to the preview.";
             prevNote.AutoSize = true;
             prevNote.Location = new Point(14, 94);
             prevNote.ForeColor = Color.DimGray;
@@ -397,6 +406,15 @@ namespace CanoScanControlPanel
             statusTimer.Tick += delegate { OnTick(); };
             statusTimer.Start();
 
+            settingsTimer = new System.Windows.Forms.Timer();
+            settingsTimer.Interval = 90;
+            settingsTimer.Tick += delegate
+            {
+                settingsTimer.Stop();
+                RequestPreviewRebuild();
+                SaveSettingsNow();
+            };
+
             UpdateBottomLimitLabel();
 
             Load += delegate { EnsureOpen(); UpdateStatus(); };
@@ -409,6 +427,8 @@ namespace CanoScanControlPanel
                     return;
                 }
                 statusTimer.Stop();
+                if (settingsTimer != null) settingsTimer.Stop();
+                try { if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.Close(); } catch { }
                 CloseDevice();
             };
         }
@@ -911,29 +931,115 @@ namespace CanoScanControlPanel
             btnCapture.Enabled = atHome && ScanFeaturesEnabled;
             btnStop.Enabled = scanning && moving;
             btnOpenScans.Enabled = !scanning || moving;
-            btnAdvanced.Enabled = !moving && !scanning;
+            btnAdvanced.Enabled = true;
         }
 
         void AdvancedSettingsClicked()
         {
-            if (moving || scanning) return;
-            using (AdvancedSettingsForm f = new AdvancedSettingsForm(scanSettings))
+            if (settingsForm != null && !settingsForm.IsDisposed)
             {
-                if (f.ShowDialog(this) == DialogResult.OK && f.ResultSettings != null)
+                settingsForm.Activate();
+                return;
+            }
+            settingsForm = new AdvancedSettingsForm(scanSettings);
+            settingsForm.SettingsChanged += delegate(ScanSettings s) { AdvancedSettingsChanged(s); };
+            settingsForm.FormClosed += delegate
+            {
+                settingsForm = null;
+                SaveSettingsNow();
+            };
+            settingsForm.Show(this);
+        }
+
+        void AdvancedSettingsChanged(ScanSettings s)
+        {
+            scanSettings = s.Clone();
+            activeSettings = s.Clone();
+            if (settingsTimer != null)
+            {
+                settingsTimer.Stop();
+                settingsTimer.Start();
+            }
+        }
+
+        void SaveSettingsNow()
+        {
+            try
+            {
+                SettingsStore.Save(scanSettings);
+                if (!scanning) lblProgress.Text = "Advanced settings saved.";
+            }
+            catch (Exception ex)
+            {
+                lblProgress.Text = "Settings applied live; save failed: " + ex.Message;
+            }
+        }
+
+        void RequestPreviewRebuild()
+        {
+            if (activePreview == null) return;
+            lock (previewRebuildLock)
+            {
+                if (previewRebuildBusy) { previewRebuildAgain = true; return; }
+                previewRebuildBusy = true;
+            }
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
                 {
-                    scanSettings = f.ResultSettings;
-                    try
+                    while (true)
                     {
-                        SettingsStore.Save(scanSettings);
-                        lblProgress.Text = "Advanced settings saved.";
-                    }
-                    catch (Exception ex)
-                    {
-                        lblProgress.Text = "Settings applied for this session; save failed: " + ex.Message;
+                        LivePreviewState st = activePreview;
+                        ScanSettings set = activeSettings;
+                        if (st != null && set != null) RebuildPreview(st, set);
+                        lock (previewRebuildLock)
+                        {
+                            if (!previewRebuildAgain) { previewRebuildBusy = false; break; }
+                            previewRebuildAgain = false;
+                        }
                     }
                 }
+                catch
+                {
+                    lock (previewRebuildLock) { previewRebuildBusy = false; previewRebuildAgain = false; }
+                }
+            });
+        }
+
+        void RebuildPreview(LivePreviewState state, ScanSettings s)
+        {
+            byte[][] rows;
+            lock (state.Sync)
+            {
+                if (state.RawLines.Count == 0) return;
+                rows = state.RawLines.ToArray();
             }
-            UpdateStatus();
+            int w = state.Width;
+            int stride = state.RowStride;
+            int code = state.Code;
+            int dpi = state.Dpi;
+            bool est = state.EstimateRed;
+            byte[] bgr = new byte[rows.Length * stride];
+            Queue<byte[]> q = new Queue<byte[]>();
+            int workLen = code == 3 ? w * 3 : w;
+            byte[] work = new byte[workLen];
+            for (int i = 0; i < rows.Length; i++)
+            {
+                Buffer.BlockCopy(rows[i], 0, work, 0, workLen);
+                ImagePipeline.ProcessPanelLine(work, bgr, i * stride, w, code, est, dpi, s, q);
+            }
+            int count = rows.Length;
+            int pct = Math.Max(0, Math.Min(100, count * 100 / state.Height));
+            string info = "Live preview adjusted: " + count + " / " + state.Height + " lines";
+            try
+            {
+                BeginInvoke((Action)delegate
+                {
+                    if (!object.ReferenceEquals(activePreview, state) || previewBitmap == null) return;
+                    ApplyPreviewRows(0, count, bgr, stride, w, pct, info);
+                });
+            }
+            catch { }
         }
 
         void OnTick()
@@ -1195,6 +1301,16 @@ namespace CanoScanControlPanel
             job.EstimateRed = SelectedEstimateRed(cboPreviewMode);
             job.Settings = scanSettings.Clone();
             job.OutputPath = null;
+            LivePreviewState st = new LivePreviewState();
+            st.Generation = ++previewGenerationCounter;
+            st.Width = job.Width;
+            st.Height = job.Lines;
+            st.RowStride = ((job.Width * 3 + 3) / 4) * 4;
+            st.Code = code;
+            st.Dpi = job.Dpi;
+            st.EstimateRed = job.EstimateRed;
+            job.Preview = st;
+            activePreview = st;
             StartScanJob(job);
         }
 
@@ -1218,6 +1334,7 @@ namespace CanoScanControlPanel
             job.ScanLines = job.Lines;
             job.EstimateRed = SelectedEstimateRed(cboCaptureMode);
             job.Settings = scanSettings.Clone();
+            activePreview = null;
             string modeName = code == 3 ? (job.EstimateRed ? "estcolor" : "color") : (code == 2 ? "blue" : (code == 1 ? "green" : "red"));
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Scans");
             Directory.CreateDirectory(dir);
@@ -1233,6 +1350,19 @@ namespace CanoScanControlPanel
             lblState.Text = "State: draining remaining scan data safely...";
         }
 
+        class LivePreviewState
+        {
+            public int Generation;
+            public int Width;
+            public int Height;
+            public int RowStride;
+            public int Code;
+            public int Dpi;
+            public bool EstimateRed;
+            public List<byte[]> RawLines = new List<byte[]>();
+            public object Sync = new object();
+        }
+
         class ScanJob
         {
             public bool IsPreview;
@@ -1243,6 +1373,7 @@ namespace CanoScanControlPanel
             public int ScanLines;
             public bool EstimateRed;
             public ScanSettings Settings;
+            public LivePreviewState Preview;
             public string OutputPath;
         }
 
@@ -1338,6 +1469,7 @@ namespace CanoScanControlPanel
                 int lineFill = 0;
                 Queue<byte[]> bQueue = new Queue<byte[]>();
                 ScanSettings jobSettings = job.Settings ?? new ScanSettings();
+                ScanSettings lastLineSettings = jobSettings;
                 int chunkMax = job.IsPreview ? 32768 : 65536;
                 Stopwatch sw = Stopwatch.StartNew();
                 lastProgressPostMs = 0;
@@ -1372,7 +1504,22 @@ namespace CanoScanControlPanel
                             if (linesDone < lines)
                             {
                                 int rowBase = linesDone * rowStride;
-                                ImagePipeline.ProcessPanelLine(lineBuf, bgrImage, rowBase, width, code, job.EstimateRed, job.Dpi, jobSettings, bQueue);
+                                ScanSettings lineSettings = jobSettings;
+                                if (job.IsPreview && job.Preview != null)
+                                {
+                                    byte[] rawCopy = new byte[bytesPerLine];
+                                    Buffer.BlockCopy(lineBuf, 0, rawCopy, 0, bytesPerLine);
+                                    lock (job.Preview.Sync) { job.Preview.RawLines.Add(rawCopy); }
+                                    ScanSettings cur = activeSettings;
+                                    if (cur == null) cur = jobSettings;
+                                    if (!object.ReferenceEquals(cur, lastLineSettings))
+                                    {
+                                        bQueue.Clear();
+                                        lastLineSettings = cur;
+                                    }
+                                    lineSettings = cur;
+                                }
+                                ImagePipeline.ProcessPanelLine(lineBuf, bgrImage, rowBase, width, code, job.EstimateRed, job.Dpi, lineSettings, bQueue);
                                 linesDone++;
                             }
                             lineFill = 0;

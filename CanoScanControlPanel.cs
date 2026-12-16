@@ -139,6 +139,11 @@ namespace CanoScanControlPanel
         Button btnWarmup;
         NumericUpDown nudWarmupSeconds;
         Label lblWarmupState;
+        Label lblWarmupFriendly;
+        Button btnWarmupLog;
+        StringBuilder warmupFullLog = new StringBuilder();
+        Form warmupLogWindow;
+        TextBox txtWarmupLogDetail;
         bool warmingUp = false;
         bool lampWarmed = false;
         volatile bool cancelWarmupRequested = false;
@@ -513,15 +518,15 @@ namespace CanoScanControlPanel
 
             btnWarmup = new Button();
             btnWarmup.Text = "Warm up lamp";
-            btnWarmup.Location = new Point(10, 22);
-            btnWarmup.Size = new Size(110, 30);
+            btnWarmup.Location = new Point(10, 15);
+            btnWarmup.Size = new Size(110, 26);
             btnWarmup.Click += delegate { StartWarmup(); };
             warmBox.Controls.Add(btnWarmup);
 
             Label warmSecLabel = new Label();
             warmSecLabel.Text = "Max warm-up (s):";
             warmSecLabel.AutoSize = true;
-            warmSecLabel.Location = new Point(130, 28);
+            warmSecLabel.Location = new Point(130, 19);
             warmBox.Controls.Add(warmSecLabel);
 
             nudWarmupSeconds = new NumericUpDown();
@@ -530,28 +535,45 @@ namespace CanoScanControlPanel
             nudWarmupSeconds.Increment = 5;
             nudWarmupSeconds.DecimalPlaces = 0;
             nudWarmupSeconds.Value = Math.Max(10, Math.Min(600, scanSettings.WarmupSeconds));
-            nudWarmupSeconds.Location = new Point(260, 24);
+            nudWarmupSeconds.Location = new Point(260, 15);
             nudWarmupSeconds.Size = new Size(60, 24);
             warmBox.Controls.Add(nudWarmupSeconds);
 
             lblWarmupState = new Label();
-            lblWarmupState.Location = new Point(324, 24);
-            lblWarmupState.Size = new Size(264, 30);
+            lblWarmupState.Location = new Point(324, 15);
+            lblWarmupState.Size = new Size(264, 22);
             lblWarmupState.AutoEllipsis = true;
             lblWarmupState.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
             lblWarmupState.ForeColor = Color.DarkBlue;
             lblWarmupState.Text = "Lamp: waiting for scanner";
             warmBox.Controls.Add(lblWarmupState);
 
+            lblWarmupFriendly = new Label();
+            lblWarmupFriendly.Location = new Point(10, 42);
+            lblWarmupFriendly.Size = new Size(478, 36);
+            lblWarmupFriendly.Font = new Font("Segoe UI", 8f);
+            lblWarmupFriendly.ForeColor = Color.DarkSlateGray;
+            lblWarmupFriendly.Text = "Waiting for the scanner. Plain-language warm-up status will appear here.";
+            warmBox.Controls.Add(lblWarmupFriendly);
+
+            btnWarmupLog = new Button();
+            btnWarmupLog.Text = "Full log...";
+            btnWarmupLog.Font = new Font("Segoe UI", 8.5f);
+            btnWarmupLog.Location = new Point(494, 43);
+            btnWarmupLog.Size = new Size(88, 26);
+            btnWarmupLog.Click += delegate { ShowWarmupLogWindow(); };
+            warmBox.Controls.Add(btnWarmupLog);
+
             txtWarmupLog = new TextBox();
             txtWarmupLog.Multiline = true;
             txtWarmupLog.ReadOnly = true;
             txtWarmupLog.ScrollBars = ScrollBars.Vertical;
-            txtWarmupLog.Location = new Point(594, 18);
-            txtWarmupLog.Size = new Size(850, 58);
+            txtWarmupLog.Location = new Point(594, 16);
+            txtWarmupLog.Size = new Size(850, 60);
             txtWarmupLog.Font = new Font("Consolas", 8f);
             txtWarmupLog.BackColor = Color.White;
             txtWarmupLog.Text = "Ready. Warm-up details will appear here.\r\n";
+            warmupFullLog.Append("Ready. Warm-up details will appear here.\r\n");
             warmBox.Controls.Add(txtWarmupLog);
 
             nudWarmupSeconds.ValueChanged += delegate
@@ -726,10 +748,11 @@ namespace CanoScanControlPanel
                 if (!Vendor(0x0080, 0, 0x04, 0xC0, true, ver)) return false;
                 if (Encoding.ASCII.GetString(ver) == "00000054")
                 {
-                    PostWarmupLog("Firmware 00000054 already running; no upload needed");
+                    PostWarmupLog("Firmware 00000054 is already running; no upload needed");
                     return true;
                 }
-                PostWarmupLog("Firmware 00000054 not running; uploading 39,492 bytes");
+                PostWarmupLog("Firmware 00000054 is not running; uploading 39,492 bytes");
+                SetWarmupFriendly("Updating scanner firmware. Keep the scanner powered on and connected...");
 
                 string fwPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "firmware-0054.bin");
                 if (!File.Exists(fwPath)) return false;
@@ -752,7 +775,7 @@ namespace CanoScanControlPanel
                 warmUp[0] = 0x80;
                 int wt = warmTimer[0];
                 int adjustedWt = wt + wt / 24;
-                PostWarmupLog("Firmware boot warm-up timer raw=" + wt + ", adjusted=" + adjustedWt + ", remaining=" + warmUp[1]);
+                PostWarmupLog("Firmware boot warm-up timer: raw=" + wt + ", adjusted=" + adjustedWt + ", remaining=" + warmUp[1]);
                 wt = adjustedWt;
                 if (wt <= warmUp[1]) warmUp[1] = (byte)(warmUp[1] - wt);
                 warmUp[2] = 0;
@@ -766,10 +789,12 @@ namespace CanoScanControlPanel
                     if (Vendor(0x0080, 0, 0x04, 0xC0, true, v2) && Encoding.ASCII.GetString(v2) == "00000054")
                     {
                         PostWarmupLog("Firmware 00000054 uploaded and verified");
+                        SetWarmupFriendly("Firmware updated. Preparing the scanner for warm-up...");
                         return true;
                     }
                 }
-                PostWarmupLog("Firmware 00000054 upload verification failed");
+                PostWarmupLog("Firmware 00000054 upload failed verification");
+                SetWarmupFriendly("Firmware update did not verify. Click Refresh status to retry.");
                 return false;
             }
             catch { return false; }
@@ -791,7 +816,8 @@ namespace CanoScanControlPanel
                     lblConn.ForeColor = Color.DarkSlateGray;
                     lblConn.Refresh();
                     Application.DoEvents();
-                    PostWarmupLog("Scanner detected on Usbscan" + port + "; checking firmware");
+                    PostWarmupLog("Scanner found on Usbscan" + port + "; checking firmware version");
+                    SetWarmupFriendly("Scanner connected on Usbscan" + port + ". Checking firmware and preparing the lamp...");
                     bool booted = BootFirmwareIfNeeded();
                     moving = false;
                     if (booted)
@@ -800,7 +826,7 @@ namespace CanoScanControlPanel
                         lblConn.Text = "Device: connected (Usbscan" + port + ")";
                         lblConn.ForeColor = Color.DarkGreen;
                         lblProgress.Text = "Device connected; preparing lamp warm-up...";
-                        PostWarmupLog("Device ready on Usbscan" + port + "; starting cold-start lamp warm-up");
+                        PostWarmupLog("Scanner ready on Usbscan" + port + "; starting automatic lamp warm-up");
                         if (!lampWarmed)
                         {
                             SetEnabledState();
@@ -808,6 +834,7 @@ namespace CanoScanControlPanel
                         }
                         else
                         {
+                            SetWarmupFriendly("Scanner connected. Lamp is already marked warm; scanner is ready.");
                             SetEnabledState();
                             UpdateStatus();
                         }
@@ -817,7 +844,8 @@ namespace CanoScanControlPanel
                     bootFailed = true;
                     lblConn.Text = "Device: firmware boot failed - click Refresh status";
                     lblConn.ForeColor = Color.Firebrick;
-                    PostWarmupLog("Firmware boot failed");
+                    PostWarmupLog("Firmware boot failed; click Refresh status to retry");
+                    SetWarmupFriendly("Scanner firmware did not start. Click Refresh status to try again.");
                     SetEnabledState();
                     return;
                 }
@@ -827,7 +855,8 @@ namespace CanoScanControlPanel
             deviceReady = false;
             lblConn.Text = "Device: not connected";
             lblConn.ForeColor = Color.Firebrick;
-            PostWarmupLog("No CanoScan device found on Usbscan0..15");
+            PostWarmupLog("No scanner found on Usbscan0..Usbscan15; check power and USB connection");
+            SetWarmupFriendly("No scanner found. Check that the scanner is powered on and connected by USB, then click Refresh status.");
             SetEnabledState();
         }
 
@@ -876,7 +905,7 @@ namespace CanoScanControlPanel
 
         void InitLamp(int warmupMs)
         {
-            PostWarmupLog("Lamp settle before scan: " + warmupMs + " ms");
+            PostWarmupLog("Lamp settling before scan: waiting " + warmupMs + " ms");
             if (!InitLampOn()) throw new Exception("Lamp-on command failed.");
             Stopwatch sw = Stopwatch.StartNew();
             while (sw.ElapsedMilliseconds < warmupMs)
@@ -893,7 +922,7 @@ namespace CanoScanControlPanel
                 catch { }
                 Thread.Sleep(Math.Min(100, Math.Max(1, remain)));
             }
-            PostWarmupLog("Lamp settle complete (" + warmupMs + " ms)");
+            PostWarmupLog("Lamp settle before scan complete (" + warmupMs + " ms)");
         }
 
         void PostWarmupLog(string text)
@@ -902,10 +931,16 @@ namespace CanoScanControlPanel
             {
                 if (IsDisposed || txtWarmupLog == null || txtWarmupLog.IsDisposed) return;
                 string line = DateTime.Now.ToString("HH:mm:ss.fff") + "  " + text + Environment.NewLine;
-                if (txtWarmupLog.TextLength > 12000) txtWarmupLog.Clear();
+                warmupFullLog.Append(line);
                 txtWarmupLog.AppendText(line);
                 txtWarmupLog.SelectionStart = txtWarmupLog.TextLength;
                 txtWarmupLog.ScrollToCaret();
+                if (warmupLogWindow != null && !warmupLogWindow.IsDisposed && txtWarmupLogDetail != null && !txtWarmupLogDetail.IsDisposed)
+                {
+                    txtWarmupLogDetail.AppendText(line);
+                    txtWarmupLogDetail.SelectionStart = txtWarmupLogDetail.TextLength;
+                    txtWarmupLogDetail.ScrollToCaret();
+                }
             };
             try
             {
@@ -929,6 +964,93 @@ namespace CanoScanControlPanel
                 else set();
             }
             catch { }
+        }
+
+        void SetWarmupFriendly(string text)
+        {
+            Action set = delegate
+            {
+                if (IsDisposed || lblWarmupFriendly == null) return;
+                lblWarmupFriendly.Text = text;
+            };
+            try
+            {
+                if (IsHandleCreated && InvokeRequired) BeginInvoke(set);
+                else set();
+            }
+            catch { }
+        }
+
+        void ShowWarmupLogWindow()
+        {
+            if (warmupLogWindow != null && !warmupLogWindow.IsDisposed)
+            {
+                if (txtWarmupLogDetail != null && !txtWarmupLogDetail.IsDisposed)
+                {
+                    txtWarmupLogDetail.Text = warmupFullLog.ToString();
+                    txtWarmupLogDetail.SelectionStart = txtWarmupLogDetail.TextLength;
+                    txtWarmupLogDetail.ScrollToCaret();
+                }
+                warmupLogWindow.Activate();
+                return;
+            }
+            Form f = new Form();
+            f.Text = "Warm-up and scan preparation - full log";
+            f.StartPosition = FormStartPosition.CenterParent;
+            f.ClientSize = new Size(900, 520);
+            f.MinimumSize = new Size(600, 300);
+            f.Font = new Font("Segoe UI", 9f);
+
+            TextBox box = new TextBox();
+            box.Multiline = true;
+            box.ReadOnly = true;
+            box.ScrollBars = ScrollBars.Both;
+            box.WordWrap = false;
+            box.Font = new Font("Consolas", 8.5f);
+            box.BackColor = Color.White;
+            box.Location = new Point(8, 8);
+            box.Size = new Size(884, 460);
+            box.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            box.Text = warmupFullLog.ToString();
+            f.Controls.Add(box);
+
+            Button copy = new Button();
+            copy.Text = "Copy log";
+            copy.Location = new Point(8, 480);
+            copy.Size = new Size(90, 28);
+            copy.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            copy.Click += delegate
+            {
+                try { Clipboard.SetText(warmupFullLog.ToString()); } catch { }
+            };
+            f.Controls.Add(copy);
+
+            Button close = new Button();
+            close.Text = "Close";
+            close.Location = new Point(104, 480);
+            close.Size = new Size(80, 28);
+            close.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            close.Click += delegate { if (warmupLogWindow != null && !warmupLogWindow.IsDisposed) warmupLogWindow.Close(); };
+            f.Controls.Add(close);
+
+            Label note = new Label();
+            note.Text = "Complete timestamped log. New lines appear here while warm-up or scanning continues.";
+            note.AutoSize = true;
+            note.Location = new Point(200, 485);
+            note.ForeColor = Color.DimGray;
+            note.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            f.Controls.Add(note);
+
+            f.FormClosed += delegate
+            {
+                warmupLogWindow = null;
+                txtWarmupLogDetail = null;
+            };
+            warmupLogWindow = f;
+            txtWarmupLogDetail = box;
+            box.SelectionStart = box.TextLength;
+            box.ScrollToCaret();
+            f.Show(this);
         }
 
         class LampLevels
@@ -964,6 +1086,7 @@ namespace CanoScanControlPanel
             {
                 lblWarmupState.Text = "Lamp: scanner not connected";
                 lblWarmupState.ForeColor = Color.Firebrick;
+                SetWarmupFriendly("Scanner is not connected. Check power and USB, then click Refresh status.");
                 return;
             }
             int maxSeconds = (int)nudWarmupSeconds.Value;
@@ -977,18 +1100,21 @@ namespace CanoScanControlPanel
             lblWarmupState.ForeColor = Color.DarkBlue;
             lblProgress.Text = "Lamp warm-up: measuring lamp stability (max " + maxSeconds + " s)...";
             lblState.Text = "State: lamp warm-up in progress...";
+            lblWarmupFriendly.ForeColor = Color.DarkSlateGray;
+            SetWarmupFriendly("Turning on the lamp and preparing the brightness test. Preview and capture stay disabled until the lamp is measured stable.");
             SetEnabledState();
-            PostWarmupLog("--- Warm-up start: adaptive 600 dpi level-scan settle, max " + maxSeconds + " s ---");
+            PostWarmupLog("--- Lamp warm-up started: adaptive stability test using 600 dpi stationary line scans; maximum wait " + maxSeconds + " s ---");
             bool on = false;
             try { on = InitLampOn(); }
             catch (Exception ex) { PostWarmupLog("Lamp-on error: " + ex.Message); }
             if (!on)
             {
-                PostWarmupLog("Warm-up aborted: lamp-on command failed");
+                PostWarmupLog("Warm-up stopped: lamp-on command failed");
                 CompleteWarmup(false, "lamp-on command failed");
                 return;
             }
-            PostWarmupLog("Lamp control registers set; lamp high enabled");
+            PostWarmupLog("Lamp turned on at high brightness (control registers set)");
+            SetWarmupFriendly("Lamp is on. Running short stationary test scans to check that the lamp brightness has stopped changing...");
             Thread t = new Thread(delegate() { WarmupWorker(maxSeconds); });
             t.IsBackground = true;
             t.Name = "LampWarmup";
@@ -1137,8 +1263,8 @@ namespace CanoScanControlPanel
 
         void LogLampLevels(int sample, LampLevels lv)
         {
-            PostWarmupLog("Level scan " + sample + " (600 dpi, line 420): R " + lv.RMin + ".." + lv.RMax +
-                " G " + lv.GMin + ".." + lv.GMax + " B " + lv.BMin + ".." + lv.BMax);
+            PostWarmupLog("Lamp test scan " + sample + " (600 dpi, line 420): red " + lv.RMin + "-" + lv.RMax +
+                ", green " + lv.GMin + "-" + lv.GMax + ", blue " + lv.BMin + "-" + lv.BMax + " (0-255 brightness range)");
         }
 
         bool WarmupCountdown(int totalMs, int sampleNumber, Stopwatch totalSw, int maxMs)
@@ -1154,7 +1280,7 @@ namespace CanoScanControlPanel
                 if (sec != lastSec)
                 {
                     lastSec = sec;
-                    SetWarmupState("Lamp: checking stability; next sample in " + sec + " s", Color.DarkBlue);
+                    SetWarmupState("Lamp: next check in " + sec + " s", Color.DarkBlue);
                 }
                 Thread.Sleep(Math.Min(100, Math.Max(1, remain)));
             }
@@ -1172,12 +1298,14 @@ namespace CanoScanControlPanel
             string summary = "";
             try
             {
-                PostWarmupLog("Preparing level scan: AFE offsets 0x60 gains 0x4B, gamma identity, null shading, 600 dpi tables");
+                PostWarmupLog("Preparing lamp test: sensor offsets 0x60, gains 0x4B; loading gamma identity, null shading, and 600 dpi timing tables");
+                SetWarmupFriendly("Preparing the lamp test: loading sensor, gamma, shading, and 600 dpi timing tables...");
                 SetAfe(0x60, 0x60, 0x60, 0x4B, 0x4B, 0x4B);
                 UploadGammaIdentity();
                 UploadNullShading();
                 SetupScanTables(600, 1666);
-                PostWarmupLog("Level-scan state ready; moving to stationary test line 420 (0.175 in)");
+                PostWarmupLog("Lamp-test setup ready; moving carriage to stationary test line 420 (0.175 in from home)");
+                SetWarmupFriendly("Moving the carriage to the test position (line 420). The scanner takes short stationary readings at this spot.");
                 int checks = 0;
                 int scanCount = 0;
                 bool havePrev = false;
@@ -1199,12 +1327,14 @@ namespace CanoScanControlPanel
                     }
                     scanCount++;
                     LogLampLevels(scanCount, cur);
+                    SetWarmupState("Lamp: reading " + scanCount + " taken", Color.DarkBlue);
                     if (!havePrev)
                     {
                         if ((cur.RMax - cur.RMin) < 10 && (cur.GMax - cur.GMin) < 10 && (cur.BMax - cur.BMin) < 10)
-                            PostWarmupLog("Warning: all channel ranges are below 10; lamp may not be on");
+                            PostWarmupLog("Warning: all color-channel ranges are below 10; the lamp may not be on or the scanner cover may be closed");
                         prev = cur;
                         havePrev = true;
+                        SetWarmupFriendly("First lamp reading taken. Waiting 5 seconds, then checking whether the brightness has stopped changing...");
                     }
                     else
                     {
@@ -1212,13 +1342,14 @@ namespace CanoScanControlPanel
                             + (cur.GMin - prev.GMin) + (cur.GMax - prev.GMax)
                             + (cur.BMin - prev.BMin) + (cur.BMax - prev.BMax);
                         checks++;
-                        PostWarmupLog("Lamp settle check " + checks + ": diff=" + diff + " (settled when |diff| < 3)");
+                        PostWarmupLog("Stability check " + checks + ": brightness drift " + diff + " (lamp is steady when absolute drift is below 3)");
                         if (Math.Abs(diff) < 3)
                         {
                             settled = true;
                             summary = (totalSw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
-                            PostWarmupLog("Lamp settled: |diff|=" + Math.Abs(diff) + " after " + checks + " interval(s) and " +
+                            PostWarmupLog("Lamp is steady: absolute drift " + Math.Abs(diff) + " is below 3 after " + checks + " check(s) and " +
                                 (totalSw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s");
+                            SetWarmupFriendly("Lamp is stable (drift " + Math.Abs(diff) + ", target below 3). Returning the carriage home...");
                             break;
                         }
                         prev = cur;
@@ -1227,6 +1358,7 @@ namespace CanoScanControlPanel
                             failure = "lamp did not settle after 30 checks";
                             break;
                         }
+                        SetWarmupFriendly("Lamp is still changing (drift " + diff + ", needs to be below 3). Waiting 5 seconds before the next check...");
                     }
                     if (totalSw.ElapsedMilliseconds >= maxMs)
                     {
@@ -1241,7 +1373,7 @@ namespace CanoScanControlPanel
                         failure = "max warm-up time reached";
                         break;
                     }
-                    SetWarmupState("Lamp: sample " + scanCount + " taken; waiting 5 s...", Color.DarkBlue);
+                    SetWarmupState("Lamp: sample " + scanCount + " taken; wait 5 s", Color.DarkBlue);
                     if (!WarmupCountdown(sleepMs, scanCount + 1, totalSw, maxMs))
                     {
                         if (cancelWarmupRequested || IsDisposed) failure = "cancelled";
@@ -1260,7 +1392,8 @@ namespace CanoScanControlPanel
             {
                 try
                 {
-                    PostWarmupLog("Warm-up finishing: returning carriage to sensor home");
+                    PostWarmupLog("Lamp test finished; returning carriage to home position (sensor-guided)");
+                    SetWarmupFriendly("Lamp check finished. Returning the carriage to the home position...");
                     string homeDetail;
                     bool homeOk = RunSensorHomeCore(delegate(byte[] s)
                     {
@@ -1270,11 +1403,11 @@ namespace CanoScanControlPanel
                     if (homeOk)
                     {
                         PostWarmupPosition(0, true, "State: lamp warm-up finished at home");
-                        PostWarmupLog("Warm-up auto-home confirmed at line 0");
+                        PostWarmupLog("Carriage home confirmed at line 0");
                     }
                     else
                     {
-                        PostWarmupLog("Warm-up auto-home not confirmed: " + homeDetail);
+                        PostWarmupLog("Carriage home not confirmed: " + homeDetail);
                         if (settled)
                         {
                             settled = false;
@@ -1284,7 +1417,7 @@ namespace CanoScanControlPanel
                 }
                 catch (Exception ex)
                 {
-                    PostWarmupLog("Warm-up auto-home error: " + ex.Message);
+                    PostWarmupLog("Carriage auto-home error: " + ex.Message);
                     if (settled)
                     {
                         settled = false;
@@ -1298,17 +1431,20 @@ namespace CanoScanControlPanel
                 settled = false;
                 if (failure == null) failure = "cancelled";
                 PostWarmupLog("Warm-up cancelled");
+                SetWarmupFriendly("Warm-up cancelled. Click Warm up lamp when you are ready to try again.");
             }
             else if (settled)
             {
                 warmupSummary = summary;
-                PostWarmupLog("Adaptive lamp warm-up complete: settled in " + summary + " (max " + maxSeconds + " s)");
+                PostWarmupLog("Lamp warm-up complete: steady in " + summary + " (maximum allowed " + maxSeconds + " s); ready to preview or capture");
+                SetWarmupFriendly("Lamp warm-up complete in " + summary + ". The lamp is steady; preview, capture, and Open ScanGear are ready.");
             }
             else
             {
                 if (failure == null) failure = "not settled";
                 warmupSummary = failure;
-                PostWarmupLog("Adaptive lamp warm-up failed: " + failure);
+                PostWarmupLog("Lamp warm-up not complete: " + failure);
+                SetWarmupFriendly("Warm-up did not finish: " + failure + ". Click Warm up lamp to try again.");
             }
             CompleteWarmup(settled, failure);
         }
@@ -1325,12 +1461,16 @@ namespace CanoScanControlPanel
                     lblWarmupState.Text = "Lamp: warm (settled in " + warmupSummary + ")";
                     lblWarmupState.ForeColor = Color.DarkGreen;
                     lblProgress.Text = "Lamp settled (measured); ready for preview or capture.";
+                    lblWarmupFriendly.ForeColor = Color.DarkGreen;
+                    lblWarmupFriendly.Text = "Lamp warm-up complete in " + warmupSummary + ". The lamp is steady; preview, capture, and Open ScanGear are ready.";
                 }
                 else
                 {
                     lblWarmupState.Text = "Lamp: not settled; click Warm up lamp";
                     lblWarmupState.ForeColor = Color.Firebrick;
                     lblProgress.Text = "Lamp warm-up not complete: " + (failureReason ?? "not settled") + ". Click Warm up lamp.";
+                    lblWarmupFriendly.ForeColor = Color.Firebrick;
+                    lblWarmupFriendly.Text = "Warm-up did not finish: " + (failureReason ?? "not settled") + ". Click Warm up lamp to try again.";
                 }
                 SetEnabledState();
                 UpdateStatus();
@@ -2549,7 +2689,7 @@ namespace CanoScanControlPanel
             byte[] bgrImage = new byte[lines * rowStride];
             try
             {
-                PostWarmupLog("--- " + (job.IsPreview ? "Live preview" : "Capture") + " " + job.Dpi + " dpi: scan preparation ---");
+                PostWarmupLog("--- " + (job.IsPreview ? "Live preview" : "Capture") + " started at " + job.Dpi + " dpi: preparing scanner ---");
                 PostScanProgress(0, "Preparing scanner...", "Checking home position...");
                 byte[] pre;
                 if (!ReadStatusChecked(4, out pre)) throw new Exception("Status read failed before scan.");
@@ -2557,22 +2697,22 @@ namespace CanoScanControlPanel
                 int preLine = (pre[2] << 8) | pre[3];
                 if (preLine != 0 || pre[1] != 0) throw new Exception("Scan start requires carriage at home (line 0, home sensor).");
                 if (cancelScanRequested) throw new OperationCanceledException();
-                PostWarmupLog("Home position check passed (line 0, sensor at home)");
+                PostWarmupLog("Position check passed: carriage is at home (line 0, home sensor active)");
 
                 InitLamp(900);
-                PostWarmupLog("Configuring AFE offsets and gains");
+                PostWarmupLog("Setting sensor offsets and gains (AFE)...");
                 SetAfe(0x60, 0x60, 0x60, 0xF0, 0xD2, 0xD7);
-                PostWarmupLog("AFE configured; uploading gamma identity tables");
+                PostWarmupLog("Sensor offsets and gains set; loading gamma identity tables...");
                 UploadGammaIdentity();
-                PostWarmupLog("Gamma identity uploaded; uploading null shading tables");
+                PostWarmupLog("Gamma identity tables loaded; loading null shading tables...");
                 UploadNullShading();
-                PostWarmupLog("Null shading uploaded; preparing scan tables");
+                PostWarmupLog("Null shading tables loaded; preparing scan timing tables...");
                 int exp, speed, ccdRes = 300, motv = 0x20;
                 if (job.Dpi == 150) { exp = 208; speed = 0; }
                 else if (job.Dpi == 300) { exp = 416; speed = 4; }
                 else throw new Exception("Supported scan resolutions are 150 and 300 dpi.");
                 SetupScanTables(job.Dpi, exp);
-                PostWarmupLog("Scan tables and ramps ready for " + job.Dpi + " dpi");
+                PostWarmupLog("Scan timing tables and ramps ready for " + job.Dpi + " dpi");
 
                 byte[] cmd = new byte[29];
                 cmd[0] = (byte)(exp & 0xFF); cmd[1] = (byte)((exp >> 8) & 0xFF);
@@ -2595,7 +2735,7 @@ namespace CanoScanControlPanel
                 cmd[26] = (byte)motv;
                 cmd[27] = 0; cmd[28] = 0;
                 if (!CmdOut(0x0030, cmd)) throw new Exception("Failed to start scan command.");
-                PostWarmupLog("Scan command 0x0030 accepted; carriage now scanning");
+                PostWarmupLog("Scan command 0x0030 accepted; carriage is moving and scanning");
                 PostScanProgress(1, "Scanning...", "Carriage moving; receiving image lines...");
                 PostScanPosition(0);
 
@@ -2694,7 +2834,7 @@ namespace CanoScanControlPanel
                     }
                 }
                 if (linesDone < lines) throw new Exception("Scan ended early: " + linesDone + " of " + lines + " lines received.");
-                PostWarmupLog("Scan data complete (" + linesDone + " lines); resetting scanner state");
+                PostWarmupLog("Scan data complete: " + linesDone + " lines received; resetting scanner state");
                 PostScanPosition((int)((long)lines * 2400L / job.Dpi));
                 PostScanProgress(99, "Finishing scan...", "Resetting scanner state (no carriage movement)...");
                 bool resetOk = ResetScanWait();
@@ -2709,7 +2849,7 @@ namespace CanoScanControlPanel
                 else success = true;
 
                 PostScanProgress(99, "Returning carriage home...", "Auto-homing carriage with sensor...");
-                PostWarmupLog("Resetting complete; requesting sensor-guided auto-home");
+                PostWarmupLog("Scanner reset complete; requesting sensor-guided return to home");
                 homeConfirmed = RunSensorHomeCore(delegate(byte[] s)
                 {
                     int pos = (s[2] << 8) | s[3];
@@ -2725,8 +2865,8 @@ namespace CanoScanControlPanel
                     }
                     catch { }
                 }, out homeDetail);
-                if (homeConfirmed) PostWarmupLog("Auto-home confirmed at line 0");
-                else PostWarmupLog("Auto-home not confirmed: " + homeDetail);
+                if (homeConfirmed) PostWarmupLog("Carriage auto-home confirmed at line 0");
+                else PostWarmupLog("Carriage auto-home not confirmed: " + homeDetail);
             }
             catch (OperationCanceledException)
             {
@@ -2735,7 +2875,7 @@ namespace CanoScanControlPanel
             catch (Exception ex)
             {
                 error = ex.Message;
-                PostWarmupLog("Scan preparation/scan error: " + ex.Message);
+                PostWarmupLog("Scan error: " + ex.Message);
             }
             finally
             {

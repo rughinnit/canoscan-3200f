@@ -20,7 +20,7 @@ namespace CanoScan3200FSetup
     static class InstallerEngine
     {
         public const string ProductName = "CanoScan 3200F";
-        public const string Version = "1.2.0";
+        public const string Version = "1.2.1";
         static readonly string LogPath = Path.Combine(Path.GetTempPath(), "CanoScan3200F-install.log");
         public static Action<string> Status;
 

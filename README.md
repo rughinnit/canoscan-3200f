@@ -239,7 +239,9 @@ The included `setup\install-driver.ps1` provides a scripted driver and proxy ins
 
 ## License
 
-The original project source code is licensed under the GNU General Public License, version 2 or any later version. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Copyright (C) 2026 rughinnit.
+
+The original project source code is licensed under the GNU General Public License, version 2 or any later version. Project source files carry `Copyright (C) 2026 rughinnit` and `SPDX-License-Identifier: GPL-2.0-or-later` headers. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The `LICENSE` file is present in every commit of the repository history.
 
 This repository does not redistribute Canon proprietary driver binaries, Canon data files, ICC profiles, or extracted Canon firmware. The Canon ScanGear 8.5.1.1 files and firmware 0054 are proprietary Canon components and are not covered by the GPL. A locally built installer that bundles them is also not part of this repository; redistributing an installer containing Canon files may require permission from Canon.
 

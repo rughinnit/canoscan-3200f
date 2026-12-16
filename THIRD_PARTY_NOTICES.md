@@ -2,7 +2,9 @@
 
 ## Project license
 
-The original source code in this repository (control panel, native TWAIN proxy, installer, tests, build scripts, and documentation) is licensed under the GNU General Public License, version 2 or any later version. See `LICENSE` for the full license text.
+Copyright (C) 2026 rughinnit.
+
+The original source code in this repository (control panel, native TWAIN proxy, installer, tests, build scripts, and documentation) is licensed under the GNU General Public License, version 2 or any later version. Project source files carry `SPDX-License-Identifier: GPL-2.0-or-later` headers. See `LICENSE` for the full license text. `LICENSE` is present in every commit of the repository history.
 
 ## SANE cs3200f backend reference
 

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 rughinnit
+# SPDX-License-Identifier: GPL-2.0-or-later
+
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $stage = Join-Path $PSScriptRoot "stage"

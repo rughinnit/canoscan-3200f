@@ -1,3 +1,6 @@
+; Copyright (C) 2026 rughinnit
+; SPDX-License-Identifier: GPL-2.0-or-later
+
 LIBRARY cisds
 EXPORTS
     DS_Entry=_DS_Entry@20

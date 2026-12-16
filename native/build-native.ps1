@@ -1,3 +1,6 @@
+# Copyright (C) 2026 rughinnit
+# SPDX-License-Identifier: GPL-2.0-or-later
+
 $ErrorActionPreference = "Stop"
 
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"

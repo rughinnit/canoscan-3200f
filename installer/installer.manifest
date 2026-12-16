@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Copyright (C) 2026 rughinnit -->
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity version="1.0.0.0" processorArchitecture="amd64" name="CanoScan3200F.Setup" type="win32"/>
   <description>CanoScan 3200F driver, patched ScanGear TWAIN stack and control panel installer</description>

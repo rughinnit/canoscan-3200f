@@ -1,3 +1,6 @@
+# Copyright (C) 2026 rughinnit
+# SPDX-License-Identifier: GPL-2.0-or-later
+
 param(
     [string]$DriverDir = (Join-Path $PSScriptRoot "..\driver\canon-x64-build"),
     [string]$ProxyPath = (Join-Path $PSScriptRoot "..\native\cisds_proxy.ds")

@@ -34,11 +34,13 @@ The catalog is signed by the local test certificate `CN=CanoScan 3200F x64 Local
 
 The installer offers a `Launch Control Panel` button when finished; otherwise start `CanoScan Control Panel` from the desktop or Start Menu.
 
-- On first connect the panel detects `\\.\Usbscan0` through `\\.\Usbscan15`, checks the firmware version, and uploads `firmware-0054.bin` when the version is not `00000054`.
+- On first connect the panel detects `\\.\Usbscan0` through `\\.\Usbscan15`, checks the firmware version, and uploads `firmware-0054.bin` when the version is not `00000054`. Firmware verification/upload is logged in the warm-up area.
 - Verify `Position: 0 lines`, `Idle at home (sensor: at home)`.
+- Automatic cold-start warm-up starts on connect. Preview and capture stay disabled until warm-up completes. The bottom `Warm-up and scan preparation` area shows a live countdown, `Warm up lamp` button, `Warm-up time (s)` (5..300, default 30), and a detailed timestamped log. Wait for `Lamp: warm (...)` before scanning; this prevents bad results when previewing immediately after turning on the scanner.
 - Movement controls include Up/Down by step, Go to position, Sensor Home, Jog Up/Down 0.01 in, and Set Bottom Limit.
-- `Start Live Preview (150 dpi)` streams and paints rows as the carriage moves, then automatically returns the carriage home.
-- `Capture Full A4 Page to BMP` saves 150 or 300 dpi captures to `%USERPROFILE%\Pictures\Scans` and displays the saved image in the preview window, then returns home.
+- `Start Live Preview (150 dpi)` streams and paints rows as the carriage moves, updates the live `Position:` line count while scanning and while homing, then automatically returns the carriage home.
+- `Capture Full A4 Page to BMP` saves 150 or 300 dpi captures to `%USERPROFILE%\Pictures\Scans`, displays the saved image in the preview window, updates the live position count during the scan and auto-home, and returns home.
+- Each scan logs detailed preparation stages: home check, 900 ms lamp settle, AFE offsets/gains, gamma identity, null shading, scan tables/ramps, scan command, data complete, reset, and auto-home confirmation. The warm-up log is scrollable for older lines.
 - The bottom of the control panel window shows a bold red warning: close the control panel before scanning with ScanGear or another TWAIN/WIA application. Only one program can use the scanner at a time.
 - The right side of the main control panel contains an always-visible live settings panel for optional fine color controls and vertical strip repair. Each numeric field has a synchronized slider. Changes apply immediately to the preview and save automatically. Close the panel before using ScanGear or another TWAIN application. See "Optional fine controls and strip repair" below.
 

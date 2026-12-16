@@ -14,6 +14,7 @@ namespace CanoScanControlPanel
     public class ScanSettings
     {
         public int DefaultColorMode = 1;
+        public int WarmupSeconds = 30;
         public bool ColorFineEnabled = true;
         public int ColorStrength = 75;
         public int RedBlend = 50;
@@ -131,6 +132,7 @@ namespace CanoScanControlPanel
                 using (RegistryKey d = db.OpenSubKey(DefaultsPath, false))
                 {
                     s.DefaultColorMode = ReadValue(u, d, "DefaultColorMode", 1, 0, 1);
+                    s.WarmupSeconds = ReadValue(u, d, "WarmupSeconds", 30, 5, 300);
                     s.ColorFineEnabled = ReadValue(u, d, "ColorFineEnabled", 1, 0, 1) != 0;
                     s.ColorStrength = ReadValue(u, d, "ColorStrength", 75, 0, 1000);
                     s.RedBlend = ReadValue(u, d, "RedBlend", 50, 0, 100);
@@ -159,6 +161,7 @@ namespace CanoScanControlPanel
                 if (k == null) throw new Exception("Could not open settings registry key.");
                 k.SetValue("SchemaVersion", 1, RegistryValueKind.DWord);
                 k.SetValue("DefaultColorMode", s.DefaultColorMode, RegistryValueKind.DWord);
+                k.SetValue("WarmupSeconds", Clamp(s.WarmupSeconds, 5, 300), RegistryValueKind.DWord);
                 k.SetValue("ColorFineEnabled", s.ColorFineEnabled ? 1 : 0, RegistryValueKind.DWord);
                 k.SetValue("ColorStrength", s.ColorStrength, RegistryValueKind.DWord);
                 k.SetValue("RedBlend", s.RedBlend, RegistryValueKind.DWord);

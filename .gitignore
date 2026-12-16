@@ -8,3 +8,8 @@ bin/
 installer/stage/
 installer/payload.zip
 native/proxy_local_test.exe
+
+# Proprietary Canon inputs and local build outputs (not redistributed)
+driver/
+firmware-0054.bin
+CanoScan3200F-Setup.exe

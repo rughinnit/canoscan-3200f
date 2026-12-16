@@ -1,10 +1,12 @@
 # Installing the Canon CanoScan 3200F stack on a new Windows 11 x64 PC
 
-The stack is distributed as one executable installer:
+The stack is installed with one executable installer:
 
 `CanoScan3200F-Setup.exe`
 
 It contains the x64 Canon driver package, the local signing certificate, the patched ScanGear TWAIN proxy, firmware 0054, the control panel, documentation, license, and third-party notices.
+
+Because the installer bundles Canon proprietary driver files and firmware, `CanoScan3200F-Setup.exe` is built locally and is not redistributed in the public repository. Before running `installer\build-installer.ps1`, place a legally obtained Canon ScanGear 8.5.1.1 package prepared under `driver/canon-x64-build/` and extract firmware 0054 locally as `firmware-0054.bin` (both paths are ignored by git). Check with Canon whether redistribution of an installer containing their files is permitted before sharing it.
 
 ## Requirements
 
@@ -20,7 +22,7 @@ Double-click `CanoScan3200F-Setup.exe` and approve the UAC prompt. Read the lice
 The installer:
 
 1. Trusts `CNQ3200_x64_LocalTest.cer` in `LocalMachine\Root` and `LocalMachine\TrustedPublisher`.
-2. Removes old CNQ3200 driver packages and installs the included x64 CNQ3200 package.
+2. Removes old CNQ3200 driver packages and installs the locally supplied x64 CNQ3200 package bundled into the installer.
 3. Rescans devices and adds `C:\Windows\twain_32\CNQ3200` to the machine PATH.
 4. Backs up the original Canon `cisds.ds` to `C:\Windows\twain_32\CNQ3200\cisds_original.ds` and installs the patched proxy as `cisds.ds`.
 5. Copies the control panel, firmware, default `bottom-limit.txt`, and documentation to `C:\Program Files\CanoScan3200F`.

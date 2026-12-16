@@ -6,7 +6,7 @@ Native Windows 11 x64 stack for the Canon CanoScan 3200F scanner:
 - Patched ScanGear TWAIN data source (`cisds.ds` proxy) that works system-wide for 32-bit TWAIN applications.
 - Color mode popup before ScanGear: Estimated RGB or Raw RGB.
 - Control panel with carriage movement, sensor home, 150 dpi live preview, 150/300 dpi A4 capture, auto-home, and channel selection.
-- Single executable installer `CanoScan3200F-Setup.exe` containing driver, patched TWAIN proxy, firmware 0054, control panel, documentation, and license.
+- Locally built single executable installer `CanoScan3200F-Setup.exe` combining driver, patched TWAIN proxy, firmware 0054, control panel, documentation, and license from local Canon inputs; the installer binary is not redistributed in this repository.
 
 ## Disclaimer
 
@@ -29,9 +29,9 @@ This is hardware-specific and may not affect every CanoScan 3200F. Before assumi
 
 ## Single executable installer
 
-Run `CanoScan3200F-Setup.exe` as administrator. The installer embeds a compressed payload containing:
+Run a locally built `CanoScan3200F-Setup.exe` as administrator. This installer binary is not distributed in this repository because it embeds user-supplied Canon proprietary components; build it locally with `installer\build-installer.ps1` after placing your prepared Canon inputs under `driver/canon-x64-build/` and `firmware-0054.bin`. The installer embeds a compressed payload containing:
 
-- `driver/canon-x64-build/` - Canon CNQ3200 x64 driver package and the local test signing certificate `CNQ3200_x64_LocalTest.cer`.
+- `driver/canon-x64-build/` - locally supplied Canon CNQ3200 x64 driver package and the local test signing certificate `CNQ3200_x64_LocalTest.cer`.
 - `native/cisds_proxy.ds` - patched TWAIN data source installed as `C:\Windows\twain_32\CNQ3200\cisds.ds`.
 - Control panel files: `CanoScanControlPanel.exe`, `firmware-0054.bin`, `bottom-limit.txt`, documentation, and license.
 - License agreement and third-party notices shown before installation.
@@ -41,7 +41,7 @@ Installer actions:
 1. Shows the license agreement and third-party notices; installation requires acceptance.
 2. Extracts the payload to a temporary folder.
 3. Trusts `CNQ3200_x64_LocalTest.cer` in `LocalMachine\Root` and `LocalMachine\TrustedPublisher`.
-4. Removes old CNQ3200 driver packages and installs the included x64 CNQ3200 package with `pnputil /add-driver ... /install`, then rescans devices.
+4. Removes old CNQ3200 driver packages and installs the locally supplied x64 CNQ3200 package bundled into the installer with `pnputil /add-driver ... /install`, then rescans devices.
 5. Adds `C:\Windows\twain_32\CNQ3200` to the machine PATH and broadcasts the environment change.
 6. Backs up the original Canon data source to `C:\Windows\twain_32\CNQ3200\cisds_original.ds` (if no backup exists) and installs the patched proxy as `cisds.ds`.
 7. Copies the control panel, firmware, documentation, license, and notices to `C:\Program Files\CanoScan3200F`.
@@ -110,17 +110,16 @@ The included `setup\install-driver.ps1` provides a scripted driver and proxy ins
 
 ## Repository layout
 
-- `CanoScan3200F-Setup.exe` - single executable installer.
 - `CanoScanControlPanel.cs` / `CanoScanControlPanel.exe` - control panel source and binary.
 - `build.ps1` - control panel build script.
-- `native/twain_proxy.c`, `native/twain_proxy.def`, `native/twain.h` - native patched TWAIN proxy data source source files.
+- `native/twain_proxy.c`, `native/twain_proxy.def` - native patched TWAIN proxy data source source files.
 - `native/cisds_proxy.ds` - built 32-bit TWAIN proxy.
 - `native/build-native.ps1` - native proxy build script.
 - `native/test_proxy_local.c` - local DIB/memory transform and dialog test harness.
 - `installer/CanoScan3200FSetup.cs`, `installer/installer.manifest`, `installer/build-installer.ps1` - single executable installer source, elevation manifest, and build script.
-- `firmware-0054.bin` - scanner firmware dependency.
 - `bottom-limit.txt` - calibrated bottom limit in lines (`29976`).
-- `driver/canon-x64-build/` - rebuilt x64 CNQ3200 INF package with its locally signed catalog, public test certificate, and Canon ScanGear 8.5.1.1 driver files.
+- `driver/` - local-only proprietary input directory, ignored by git; place the prepared x64 Canon CNQ3200 INF package under `driver/canon-x64-build/` before building the installer.
+- `firmware-0054.bin` - local-only proprietary Canon firmware input, ignored by git; extract it locally from a legally obtained Canon ScanGear 8.5.1.1 `CNQL1210.DLL`.
 - `setup/install-driver.ps1` - scripted driver/proxy installer.
 - `tests/MovementSuite.cs`, `tests/movement-suite-log.txt` - movement test suite and recorded 28/28 run.
 - `reference/cs3200f/` - SANE `cs3200f` backend reference sources used for protocol and motion porting.
@@ -134,11 +133,12 @@ The included `setup\install-driver.ps1` provides a scripted driver and proxy ins
 
 The original project source code is licensed under the GNU General Public License, version 2 or any later version. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-The Canon driver files and firmware are proprietary Canon components and are not covered by the GPL. The SANE `cs3200f` reference files under `reference/cs3200f/` retain their original GPL version 2 or later license headers and SANE exception notice.
+This repository does not redistribute Canon proprietary driver binaries, Canon data files, ICC profiles, or extracted Canon firmware. The Canon ScanGear 8.5.1.1 files and firmware 0054 are proprietary Canon components and are not covered by the GPL. A locally built installer that bundles them is also not part of this repository; redistributing an installer containing Canon files may require permission from Canon.
+
+The SANE `cs3200f` reference files under `reference/cs3200f/` retain their original GPL version 2 or later license headers and SANE exception notice.
 
 ## References and credits
 
 - SANE `cs3200f` backend sources for the Canon CanoScan 3200F, copyright Lauri Pirttiaho and contributors, as preserved in `reference/cs3200f/`.
 - Canon ScanGear `CNQL1210.DLL` for firmware version 0054 and protocol reference.
-- TWAIN Working Group `twain.h` for the TWAIN data-source interface definitions.
 - Windows usbscan driver interface and STI/TWAIN diagnostics used during development.

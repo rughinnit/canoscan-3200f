@@ -18,7 +18,63 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
-#include "twain.h"
+
+/* Minimal local TWAIN data-source ABI definitions (written for this project). */
+typedef unsigned short TW_UINT16;
+typedef unsigned int TW_UINT32;
+typedef short TW_INT16;
+typedef void* TW_HANDLE;
+typedef void* TW_MEMREF;
+typedef struct TW_IDENTITY_TAG *pTW_IDENTITY;
+typedef struct TW_IDENTITY_TAG { unsigned int Id; } TW_IDENTITY;
+#define TW_CALLINGSTYLE __stdcall
+#define TWRC_SUCCESS 0
+#define TWRC_FAILURE 1
+#define TWRC_CANCEL 3
+#define TWRC_XFERDONE 6
+#define DG_CONTROL 0x0001
+#define DG_IMAGE 0x0002
+#define DAT_SETUPFILEXFER 0x0007
+#define DAT_USERINTERFACE 0x0009
+#define DAT_IMAGEMEMXFER 0x0103
+#define DAT_IMAGENATIVEXFER 0x0104
+#define DAT_IMAGEFILEXFER 0x0105
+#define MSG_GET 0x0001
+#define MSG_SET 0x0006
+#define MSG_ENABLEDS 0x0502
+#define MSG_ENABLEDSUIONLY 0x0503
+#define TWFF_BMP 2
+
+#pragma pack(push, 2)
+typedef struct TW_MEMORY_TAG {
+    TW_UINT32 Flags;
+    TW_UINT32 Length;
+    TW_MEMREF TheMem;
+} TW_MEMORY;
+
+typedef struct TW_IMAGEMEMXFER_TAG {
+    TW_UINT16 Compression;
+    TW_UINT32 BytesPerRow;
+    TW_UINT32 Columns;
+    TW_UINT32 Rows;
+    TW_UINT32 XOffset;
+    TW_UINT32 YOffset;
+    TW_UINT32 BytesWritten;
+    TW_MEMORY Memory;
+} TW_IMAGEMEMXFER, *pTW_IMAGEMEMXFER;
+
+typedef struct TW_SETUPFILEXFER_TAG {
+    char FileName[256];
+    TW_UINT16 Format;
+    TW_INT16 VRefNum;
+} TW_SETUPFILEXFER, *pTW_SETUPFILEXFER;
+
+typedef struct TW_USERINTERFACE_TAG {
+    TW_UINT16 ShowUI;
+    TW_UINT16 ModalUI;
+    TW_HANDLE hParent;
+} TW_USERINTERFACE, *pTW_USERINTERFACE;
+#pragma pack(pop)
 
 typedef TW_UINT16 (TW_CALLINGSTYLE *REAL_DS_ENTRY)(pTW_IDENTITY, TW_UINT32, TW_UINT16, TW_UINT16, TW_MEMREF);
 

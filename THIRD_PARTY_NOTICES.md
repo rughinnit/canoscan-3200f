@@ -1,21 +1,21 @@
-# Third-party notices
+# Third-party notices and licensing
 
 ## Project license
 
-The original source code in this repository (control panel, native TWAIN proxy, installer, tests, and build scripts) is licensed under the GNU General Public License, version 2 or any later version. See `LICENSE` for the full license text.
+The original source code in this repository (control panel, native TWAIN proxy, installer, tests, build scripts, and documentation) is licensed under the GNU General Public License, version 2 or any later version. See `LICENSE` for the full license text.
 
 ## SANE cs3200f backend reference
 
-The files under `reference/cs3200f/` are the SANE `cs3200f` backend sources for the Canon CanoScan 3200F family, copyright Lauri Pirttiaho and contributors. They are licensed under the GNU General Public License version 2 or later with the SANE exception, as stated in the individual file headers. Keep those headers and license terms with any redistribution.
+The files under `reference/cs3200f/` are the SANE `cs3200f` backend sources for the Canon CanoScan 3200F family, copyright Lauri Pirttiaho and contributors. They are licensed under the GNU General Public License version 2 or later with the SANE exception, as stated in the individual file headers. Those headers and license terms are preserved unchanged. The SANE exception permits distribution and use of the reference sources with this GPL-compatible project.
 
-## TWAIN header
+## Canon driver files and firmware (not redistributed)
 
-`native/twain.h` is the TWAIN application header used for the native data-source interface definitions. It retains its original notice and license terms from the TWAIN Working Group.
+This repository does not redistribute Canon proprietary driver binaries, Canon data files, ICC profiles, or extracted scanner firmware. The Canon ScanGear 8.5.1.1 files and firmware 0054 are proprietary Canon components and are not covered by the GPL.
 
-## Canon driver files and firmware
+To build a local installer that bundles them, the user must supply a legally obtained Canon CanoScan 3200F/3200 ScanGear 8.5.1.1 software package. The build scripts expect the prepared x64 driver package locally under `driver/canon-x64-build/` and the extracted firmware at `firmware-0054.bin`; both paths are ignored by git. Build outputs that contain Canon files, such as `CanoScan3200F-Setup.exe`, are also ignored and are not part of this repository. Redistributing an installer or files containing Canon proprietary components may require permission from Canon.
 
-The Canon ScanGear 8.5.1.1 driver components under `driver/canon-x64-build/` (including Canon DLLs, data files, ICC profiles, and related files) and `firmware-0054.bin` are proprietary Canon components extracted from Canon's CanoScan 3200F software package. They are not covered by the GPL license. They are included only as required dependencies to operate a Canon CanoScan 3200F scanner. Canon and CanoScan are trademarks of Canon Inc.
+Canon and CanoScan are trademarks of Canon Inc. This project is not affiliated with or endorsed by Canon.
 
-## Windows components
+## Windows and .NET components
 
-The installer runs on the Microsoft .NET Framework 4.x and Windows TWAIN/STI components supplied with Windows. Those components are not bundled and remain subject to Microsoft's license terms.
+The control panel and installer run on the Microsoft .NET Framework 4.x and use Windows TWAIN/STI components supplied with Windows. Those components are not bundled and remain subject to Microsoft license terms.

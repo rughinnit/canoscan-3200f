@@ -6,6 +6,14 @@ $setupSource = Join-Path $PSScriptRoot "CanoScan3200FSetup.cs"
 $manifest = Join-Path $PSScriptRoot "installer.manifest"
 $setupOut = Join-Path $root "CanoScan3200F-Setup.exe"
 
+# Proprietary Canon inputs are local build inputs and are not tracked in git.
+if (-not (Test-Path (Join-Path $root "driver\canon-x64-build\CNQ3200.INF"))) {
+    throw "Missing local Canon driver package at driver\canon-x64-build\CNQ3200.INF. Prepare it from a legally obtained Canon ScanGear 8.5.1.1 package; it is not redistributed in this repository."
+}
+if (-not (Test-Path (Join-Path $root "firmware-0054.bin"))) {
+    throw "Missing local firmware-0054.bin. Extract it from a legally obtained Canon CNQL1210.DLL; it is not redistributed in this repository."
+}
+
 # Build the native TWAIN proxy if needed.
 $proxy = Join-Path $root "native\cisds_proxy.ds"
 if (-not (Test-Path $proxy)) {

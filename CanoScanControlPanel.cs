@@ -897,10 +897,14 @@ namespace CanoScanControlPanel
 
         bool InitLampOn()
         {
+            // Reference cs3200f r_wd_set(4000, 20000) + r_lamp_on(LAMP_MAIN_HIGH).
+            // The lamp watchdog and 0x002B index 1 command are required to relight the lamp
+            // after another driver or a low-power state has turned it off.
+            CmdOut(0x0050, new byte[] { 0x0F, 0xA0, 0x4E, 0x20, 0x00 });
+            WriteByteReg(0xFFBF, (byte)(ReadByteReg(0xFFBF) & 0xF3));
             WriteByteReg(0xFFB0, (byte)(ReadByteReg(0xFFB0) | 0x8C));
             WriteByteReg(0xFFB1, (byte)((ReadByteReg(0xFFB1) & 0x7F) | 0x0C));
-            WriteByteReg(0xFFBF, (byte)(ReadByteReg(0xFFBF) & 0xF3));
-            return CmdOut(0x002B, new byte[] { 0xA0, 0x00 });
+            return CmdOutIdx(0x002B, 1, new byte[] { 0xFF, 0x00 });
         }
 
         void InitLamp(int warmupMs)

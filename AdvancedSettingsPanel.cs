@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -21,21 +22,31 @@ namespace CanoScanControlPanel
         CheckBox chkColorFine;
         CheckBox chkStagger;
         CheckBox chkRepair;
+        CheckBox chkPickStrips;
         ComboBox cboStripMode;
+        ListBox lstStrips;
+        Button btnRemoveStrip;
+        Button btnClearStrips;
         AdjustRow rowStrength;
         AdjustRow rowRedBlend;
         AdjustRow rowTintMG;
         AdjustRow rowTintBY;
         AdjustRow rowBright;
         AdjustRow rowContrast;
-        AdjustRow rowStripX;
         AdjustRow rowStripW;
         AdjustRow rowStripStrength;
         AdjustRow[] colorRows;
-        AdjustRow[] repairRows;
         Button btnReset;
+        List<int[]> bands = new List<int[]>();
         bool ready;
         bool updating;
+
+        static int Clamp(int v, int lo, int hi)
+        {
+            if (v < lo) return lo;
+            if (v > hi) return hi;
+            return v;
+        }
 
         Label MakeLabel(string text, int x, int y)
         {
@@ -54,7 +65,7 @@ namespace CanoScanControlPanel
             TrackBar slider = new TrackBar();
             slider.Minimum = min;
             slider.Maximum = max;
-            slider.Value = Math.Max(min, Math.Min(max, value));
+            slider.Value = Clamp(value, min, max);
             slider.TickFrequency = Math.Max(1, tick);
             slider.SmallChange = 1;
             slider.LargeChange = Math.Max(1, (max - min) / 10);
@@ -67,7 +78,7 @@ namespace CanoScanControlPanel
             number.Minimum = min;
             number.Maximum = max;
             number.DecimalPlaces = 0;
-            number.Value = Math.Max(min, Math.Min(max, value));
+            number.Value = Clamp(value, min, max);
             number.Increment = increment;
             number.Location = new Point(448, y + 2);
             number.Size = new Size(64, 24);
@@ -123,12 +134,12 @@ namespace CanoScanControlPanel
             chkColorFine.Checked = s.ColorFineEnabled;
             gbColor.Controls.Add(chkColorFine);
 
-            rowStrength = MakeRow(gbColor, 54, "Color strength from blue (%)", 0, 100, s.ColorStrength, 10, 5);
+            rowStrength = MakeRow(gbColor, 54, "Color strength from blue (%)", 0, 1000, s.ColorStrength, 100, 5);
             rowRedBlend = MakeRow(gbColor, 94, "Red blend: green 0 to blue 100 (%)", 0, 100, s.RedBlend, 10, 5);
-            rowTintMG = MakeRow(gbColor, 134, "Magenta (+) / green (-) tint", -30, 30, s.TintMG, 5, 1);
-            rowTintBY = MakeRow(gbColor, 174, "Yellow (-) / blue (+) tint", -30, 30, s.TintBY, 5, 1);
-            rowBright = MakeRow(gbColor, 214, "Brightness", -40, 40, s.Brightness, 5, 5);
-            rowContrast = MakeRow(gbColor, 254, "Contrast", 75, 125, s.Contrast, 5, 5);
+            rowTintMG = MakeRow(gbColor, 134, "Magenta (+) / green (-) tint", -255, 255, s.TintMG, 25, 5);
+            rowTintBY = MakeRow(gbColor, 174, "Yellow (-) / blue (+) tint", -255, 255, s.TintBY, 25, 5);
+            rowBright = MakeRow(gbColor, 214, "Brightness", -255, 255, s.Brightness, 25, 5);
+            rowContrast = MakeRow(gbColor, 254, "Contrast", 0, 500, s.Contrast, 50, 5);
 
             chkStagger = new CheckBox();
             chkStagger.Text = "Align green/blue lines (direct USB stagger)";
@@ -142,62 +153,120 @@ namespace CanoScanControlPanel
             GroupBox gbRepair = new GroupBox();
             gbRepair.Text = "Vertical strip / column repair";
             gbRepair.Location = new Point(10, 390);
-            gbRepair.Size = new Size(528, 278);
+            gbRepair.Size = new Size(528, 302);
             Controls.Add(gbRepair);
 
             chkRepair = new CheckBox();
             chkRepair.Text = "Enable vertical strip repair";
             chkRepair.AutoSize = true;
-            chkRepair.Location = new Point(14, 24);
+            chkRepair.Location = new Point(14, 20);
             chkRepair.Checked = s.StripRepairEnabled;
             gbRepair.Controls.Add(chkRepair);
 
-            Label modeLabel = MakeLabel("Repair mode:", 14, 54);
+            Label modeLabel = MakeLabel("Repair mode:", 14, 48);
             gbRepair.Controls.Add(modeLabel);
 
             cboStripMode = new ComboBox();
             cboStripMode.DropDownStyle = ComboBoxStyle.DropDownList;
-            cboStripMode.Items.AddRange(new object[] { "Calibrated scanner columns", "Manual fixed column band", "Auto detect isolated 1 px lines" });
+            cboStripMode.Items.AddRange(new object[] { "Calibrated scanner columns", "Manual strips (click/drag preview)", "Auto detect isolated 1 px lines" });
             cboStripMode.SelectedIndex = s.StripMode;
-            cboStripMode.Location = new Point(120, 50);
+            cboStripMode.Location = new Point(120, 44);
             cboStripMode.Size = new Size(300, 24);
             gbRepair.Controls.Add(cboStripMode);
 
-            rowStripX = MakeRow(gbRepair, 86, "Manual X (reference width 2480)", 1, 2478, s.StripX, 100, 1);
-            rowStripW = MakeRow(gbRepair, 126, "Manual width (reference pixels)", 1, 64, s.StripWidth, 5, 1);
-            rowStripStrength = MakeRow(gbRepair, 166, "Repair strength (%)", 0, 100, s.StripStrength, 10, 5);
-            repairRows = new AdjustRow[] { rowStripX, rowStripW, rowStripStrength };
+            rowStripW = MakeRow(gbRepair, 78, "New strip width (reference px)", 1, 2478, s.StripWidth, 100, 1);
+            rowStripStrength = MakeRow(gbRepair, 118, "Repair strength (%)", 0, 1000, s.StripStrength, 100, 5);
+
+            chkPickStrips = new CheckBox();
+            chkPickStrips.Text = "Pick strips on preview: click or drag horizontally";
+            chkPickStrips.AutoSize = true;
+            chkPickStrips.Location = new Point(14, 154);
+            chkPickStrips.Checked = true;
+            gbRepair.Controls.Add(chkPickStrips);
+
+            lstStrips = new ListBox();
+            lstStrips.Location = new Point(14, 178);
+            lstStrips.Size = new Size(330, 64);
+            lstStrips.Font = new Font("Segoe UI", 8.5f);
+            gbRepair.Controls.Add(lstStrips);
+
+            btnRemoveStrip = new Button();
+            btnRemoveStrip.Text = "Remove selected";
+            btnRemoveStrip.Location = new Point(352, 178);
+            btnRemoveStrip.Size = new Size(162, 28);
+            btnRemoveStrip.Click += delegate
+            {
+                int sel = lstStrips.SelectedIndex;
+                if (sel >= 0 && sel < bands.Count)
+                {
+                    bands.RemoveAt(sel);
+                    RefreshBandList();
+                    NotifyChanged();
+                }
+            };
+            gbRepair.Controls.Add(btnRemoveStrip);
+
+            btnClearStrips = new Button();
+            btnClearStrips.Text = "Clear all strips";
+            btnClearStrips.Location = new Point(352, 210);
+            btnClearStrips.Size = new Size(162, 28);
+            btnClearStrips.Click += delegate
+            {
+                if (bands.Count == 0) return;
+                bands.Clear();
+                RefreshBandList();
+                NotifyChanged();
+            };
+            gbRepair.Controls.Add(btnClearStrips);
 
             Label repairNote = new Label();
-            repairNote.Text = "Calibrated uses this scanner's per-channel tables; Manual repairs the chosen band; Auto detects isolated 1 px lines.";
-            repairNote.Location = new Point(14, 214);
-            repairNote.Size = new Size(500, 34);
+            repairNote.Text = "Manual mode: enable pick, then click a vertical strip on the preview or drag across its width. Add as many strips as needed; changes rebuild the preview live.";
+            repairNote.Location = new Point(14, 250);
+            repairNote.Size = new Size(500, 42);
             repairNote.Font = new Font("Segoe UI", 8f);
             repairNote.ForeColor = Color.DimGray;
             gbRepair.Controls.Add(repairNote);
 
+            int[] initial = s.StripBandsFlat;
+            if (initial != null)
+            {
+                for (int i = 0; i + 1 < initial.Length; i += 2)
+                {
+                    bands.Add(new int[] { Clamp(initial[i], 1, 2478), Clamp(initial[i + 1], 1, 2478) });
+                }
+            }
+
             btnReset = new Button();
             btnReset.Text = "Reset defaults";
-            btnReset.Location = new Point(12, 682);
+            btnReset.Location = new Point(12, 704);
             btnReset.Size = new Size(130, 30);
             btnReset.Click += delegate
             {
                 ScanSettings d = new ScanSettings();
                 updating = true;
                 chkColorFine.Checked = d.ColorFineEnabled;
-                rowStrength.Number.Value = d.ColorStrength;
+                rowStrength.Number.Value = Clamp(d.ColorStrength, 0, 1000);
                 rowRedBlend.Number.Value = d.RedBlend;
-                rowTintMG.Number.Value = d.TintMG;
-                rowTintBY.Number.Value = d.TintBY;
-                rowBright.Number.Value = d.Brightness;
-                rowContrast.Number.Value = d.Contrast;
+                rowTintMG.Number.Value = Clamp(d.TintMG, -255, 255);
+                rowTintBY.Number.Value = Clamp(d.TintBY, -255, 255);
+                rowBright.Number.Value = Clamp(d.Brightness, -255, 255);
+                rowContrast.Number.Value = Clamp(d.Contrast, 0, 500);
                 chkStagger.Checked = d.StaggerAlign;
                 chkRepair.Checked = d.StripRepairEnabled;
                 cboStripMode.SelectedIndex = d.StripMode;
-                rowStripX.Number.Value = d.StripX;
-                rowStripW.Number.Value = d.StripWidth;
-                rowStripStrength.Number.Value = d.StripStrength;
+                rowStripW.Number.Value = Clamp(d.StripWidth, 1, 2478);
+                rowStripStrength.Number.Value = Clamp(d.StripStrength, 0, 1000);
+                chkPickStrips.Checked = true;
+                bands.Clear();
+                if (d.StripBandsFlat != null)
+                {
+                    for (int i = 0; i + 1 < d.StripBandsFlat.Length; i += 2)
+                    {
+                        bands.Add(new int[] { d.StripBandsFlat[i], d.StripBandsFlat[i + 1] });
+                    }
+                }
                 updating = false;
+                RefreshBandList();
                 UpdateEnabled();
                 NotifyChanged();
             };
@@ -205,7 +274,7 @@ namespace CanoScanControlPanel
 
             Label bottomNote = new Label();
             bottomNote.Text = "Tune here with the preview; close the panel before using ScanGear.";
-            bottomNote.Location = new Point(154, 688);
+            bottomNote.Location = new Point(154, 710);
             bottomNote.Size = new Size(386, 20);
             bottomNote.Font = new Font("Segoe UI", 8.5f);
             bottomNote.ForeColor = Color.DimGray;
@@ -215,9 +284,83 @@ namespace CanoScanControlPanel
             chkStagger.CheckedChanged += OnControlChanged;
             chkRepair.CheckedChanged += OnControlChanged;
             cboStripMode.SelectedIndexChanged += OnControlChanged;
+            chkPickStrips.CheckedChanged += OnControlChanged;
+            lstStrips.SelectedIndexChanged += delegate { UpdateEnabled(); };
 
+            RefreshBandList();
             UpdateEnabled();
             ready = true;
+        }
+
+        public bool IsStripPicking
+        {
+            get { return chkPickStrips.Enabled && chkPickStrips.Checked; }
+        }
+
+        public int NewStripWidthReference
+        {
+            get { return (int)rowStripW.Number.Value; }
+        }
+
+        public int[] GetBandsFlat()
+        {
+            List<int> flat = new List<int>();
+            for (int i = 0; i < bands.Count; i++)
+            {
+                flat.Add(bands[i][0]);
+                flat.Add(bands[i][1]);
+            }
+            return flat.ToArray();
+        }
+
+        public void AddStripFromPreview(int refX, int refWidth)
+        {
+            int x = Clamp(refX, 1, 2478);
+            int w = Clamp(refWidth, 1, 2478);
+            if (x + w > 2479) w = Math.Max(1, 2479 - x);
+            int x1 = x + w;
+            bool merged = true;
+            while (merged)
+            {
+                merged = false;
+                for (int i = 0; i < bands.Count; i++)
+                {
+                    int bx = bands[i][0];
+                    int bx1 = bx + bands[i][1];
+                    if (x <= bx1 && bx <= x1)
+                    {
+                        x = Math.Min(x, bx);
+                        x1 = Math.Max(x1, bx1);
+                        bands.RemoveAt(i);
+                        merged = true;
+                        break;
+                    }
+                }
+            }
+            if (x < 1) x = 1;
+            if (x1 > 2479) x1 = 2479;
+            if (bands.Count < 64)
+            {
+                bands.Add(new int[] { x, Math.Max(1, x1 - x) });
+            }
+            bands.Sort(delegate(int[] a, int[] b) { return a[0].CompareTo(b[0]); });
+            RefreshBandList();
+            NotifyChanged();
+        }
+
+        void RefreshBandList()
+        {
+            int sel = lstStrips.SelectedIndex;
+            lstStrips.BeginUpdate();
+            lstStrips.Items.Clear();
+            for (int i = 0; i < bands.Count; i++)
+            {
+                lstStrips.Items.Add("Strip " + (i + 1) + ": x=" + bands[i][0] + ", width=" + bands[i][1]);
+            }
+            lstStrips.EndUpdate();
+            if (sel >= 0 && sel < lstStrips.Items.Count) lstStrips.SelectedIndex = sel;
+            if (btnRemoveStrip != null) btnRemoveStrip.Enabled = cboStripMode.SelectedIndex == 1 && lstStrips.SelectedIndex >= 0;
+            if (btnClearStrips != null) btnClearStrips.Enabled = cboStripMode.SelectedIndex == 1 && bands.Count > 0;
         }
 
         void OnControlChanged(object sender, EventArgs e)
@@ -247,20 +390,10 @@ namespace CanoScanControlPanel
             s.StaggerAlign = chkStagger.Checked;
             s.StripRepairEnabled = chkRepair.Checked;
             s.StripMode = cboStripMode.SelectedIndex;
-            s.StripX = (int)rowStripX.Number.Value;
             s.StripWidth = (int)rowStripW.Number.Value;
             s.StripStrength = (int)rowStripStrength.Number.Value;
-            if (s.StripX + s.StripWidth > 2479)
-            {
-                s.StripWidth = 2479 - s.StripX;
-                if (s.StripWidth < 1) s.StripWidth = 1;
-                if (rowStripW.Number.Value != s.StripWidth)
-                {
-                    updating = true;
-                    rowStripW.Number.Value = s.StripWidth;
-                    updating = false;
-                }
-            }
+            s.StripBandsFlat = GetBandsFlat();
+            s.StripX = s.StripBandsFlat.Length >= 2 ? s.StripBandsFlat[0] : 426;
             return s;
         }
 
@@ -279,10 +412,12 @@ namespace CanoScanControlPanel
             rowStripStrength.Slider.Enabled = rp;
             rowStripStrength.Number.Enabled = rp;
             bool manual = rp && cboStripMode.SelectedIndex == 1;
-            rowStripX.Slider.Enabled = manual;
-            rowStripX.Number.Enabled = manual;
             rowStripW.Slider.Enabled = manual;
             rowStripW.Number.Enabled = manual;
+            chkPickStrips.Enabled = manual;
+            lstStrips.Enabled = manual;
+            if (btnRemoveStrip != null) btnRemoveStrip.Enabled = manual && lstStrips.SelectedIndex >= 0;
+            if (btnClearStrips != null) btnClearStrips.Enabled = manual && bands.Count > 0;
         }
     }
 }

@@ -98,13 +98,49 @@ static int test_strip_repair(void)
     int pass = row[300 * 3] == 100 && row[300 * 3 + 1] == 100 && row[300 * 3 + 2] == 0;
     printf("auto strip raw bgr=%u,%u,%u pass=%d\n", row[300 * 3], row[300 * 3 + 1], row[300 * 3 + 2], pass);
     free(row);
-    return pass;
+
+    // Multiple manual strips + strength above 100 percent should not crash and should repair both bands.
+    int wm = 2480;
+    BYTE* row2 = (BYTE*)malloc((size_t)wm * 3);
+    for (int x = 0; x < wm; x++) { row2[x * 3] = 100; row2[x * 3 + 1] = 100; row2[x * 3 + 2] = 100; }
+    int bandA[3] = { 100, 102, 0 };
+    int bandB[3] = { 200, 202, 0 };
+    for (int k = 0; k < 3; k++) {
+        row2[bandA[k] * 3] = 0; row2[bandA[k] * 3 + 1] = 0;
+        row2[bandB[k] * 3] = 0; row2[bandB[k] * 3 + 1] = 0;
+    }
+    ScanSettings sm;
+    settings_defaults(&sm);
+    sm.ColorFineEnabled = 0;
+    sm.StripRepairEnabled = 1;
+    sm.StripMode = 1;
+    sm.StripStrength = 150;
+    sm.StripBandCount = 2;
+    sm.StripBandX[0] = 100; sm.StripBandW[0] = 3;
+    sm.StripBandX[1] = 200; sm.StripBandW[1] = 3;
+    transform_row(row2, wm, 0, &sm);
+    int pass2 = row2[101 * 3] >= 99 && row2[101 * 3 + 1] >= 99 &&
+                row2[201 * 3] >= 99 && row2[201 * 3 + 1] >= 99;
+    printf("manual multi-strip strength150 bgr_a=%u,%u bgr_b=%u,%u pass=%d\n",
+        row2[101 * 3], row2[101 * 3 + 1], row2[201 * 3], row2[201 * 3 + 1], pass2);
+    free(row2);
+    return pass && pass2;
 }
 
 int main(int argc, char** argv)
 {
     build_log_path();
     int ok = 1;
+    {
+        ScanSettings ps;
+        settings_defaults(&ps);
+        parse_strip_bands(L"100:5;500:20;1000:12", &ps);
+        int pass = ps.StripBandCount == 3 && ps.StripBandX[0] == 100 && ps.StripBandW[0] == 5 &&
+                   ps.StripBandX[1] == 500 && ps.StripBandW[1] == 20 &&
+                   ps.StripBandX[2] == 1000 && ps.StripBandW[2] == 12;
+        printf("parse multi-bands count=%d pass=%d\n", ps.StripBandCount, pass);
+        ok &= pass;
+    }
     if (argc > 1 && strcmp(argv[1], "--dialog") == 0) {
         g_self = GetModuleHandleW(NULL);
         ScanSettings s;

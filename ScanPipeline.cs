@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
+using System.Text;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -24,11 +26,14 @@ namespace CanoScanControlPanel
         public int StripMode = 0; // 0 = calibrated, 1 = manual, 2 = auto 1 px
         public int StripX = 426;
         public int StripWidth = 3;
+        public int[] StripBandsFlat = new int[] { 426, 3 }; // pairs: x, width at reference width 2480
         public int StripStrength = 100;
 
         public ScanSettings Clone()
         {
-            return (ScanSettings)MemberwiseClone();
+            ScanSettings c = (ScanSettings)MemberwiseClone();
+            if (StripBandsFlat != null) c.StripBandsFlat = (int[])StripBandsFlat.Clone();
+            return c;
         }
     }
 
@@ -54,6 +59,59 @@ namespace CanoScanControlPanel
             return true;
         }
 
+        static bool TryReadString(RegistryKey key, string name, out string value)
+        {
+            value = null;
+            if (key == null) return false;
+            object o = key.GetValue(name, null);
+            if (o == null || !(o is string)) return false;
+            value = (string)o;
+            return true;
+        }
+
+        static int[] ParseBands(string text)
+        {
+            System.Collections.Generic.List<int> list = new System.Collections.Generic.List<int>();
+            if (string.IsNullOrEmpty(text)) return list.ToArray();
+            string[] parts = text.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < parts.Length && list.Count < 64; i++)
+            {
+                string[] p = parts[i].Split(':');
+                if (p.Length != 2) continue;
+                int x, w;
+                if (!int.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out x)) continue;
+                if (!int.TryParse(p[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out w)) continue;
+                x = Clamp(x, 1, 2478);
+                w = Clamp(w, 1, 2478);
+                if (x + w > 2479) w = Math.Max(1, 2479 - x);
+                list.Add(x);
+                list.Add(w);
+            }
+            return list.ToArray();
+        }
+
+        static string FormatBands(int[] flat)
+        {
+            if (flat == null || flat.Length < 2) return "";
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i + 1 < flat.Length; i += 2)
+            {
+                if (sb.Length > 0) sb.Append(';');
+                sb.Append(flat[i]).Append(':').Append(flat[i + 1]);
+            }
+            return sb.ToString();
+        }
+
+        static int[] ReadBands(RegistryKey user, RegistryKey defaults, int fallbackX, int fallbackW)
+        {
+            string text;
+            if (TryReadString(user, "StripBands", out text) || TryReadString(defaults, "StripBands", out text))
+            {
+                return ParseBands(text);
+            }
+            return new int[] { Clamp(fallbackX, 1, 2478), Clamp(fallbackW, 1, 2478) };
+        }
+
         static int ReadValue(RegistryKey user, RegistryKey defaults, string name, int fallback, int lo, int hi)
         {
             int v;
@@ -74,18 +132,19 @@ namespace CanoScanControlPanel
                 {
                     s.DefaultColorMode = ReadValue(u, d, "DefaultColorMode", 1, 0, 1);
                     s.ColorFineEnabled = ReadValue(u, d, "ColorFineEnabled", 1, 0, 1) != 0;
-                    s.ColorStrength = ReadValue(u, d, "ColorStrength", 75, 0, 100);
+                    s.ColorStrength = ReadValue(u, d, "ColorStrength", 75, 0, 1000);
                     s.RedBlend = ReadValue(u, d, "RedBlend", 50, 0, 100);
-                    s.TintMG = ReadValue(u, d, "TintMG", 0, -30, 30);
-                    s.TintBY = ReadValue(u, d, "TintBY", 0, -30, 30);
-                    s.Brightness = ReadValue(u, d, "Brightness", 0, -40, 40);
-                    s.Contrast = ReadValue(u, d, "Contrast", 100, 75, 125);
+                    s.TintMG = ReadValue(u, d, "TintMG", 0, -255, 255);
+                    s.TintBY = ReadValue(u, d, "TintBY", 0, -255, 255);
+                    s.Brightness = ReadValue(u, d, "Brightness", 0, -255, 255);
+                    s.Contrast = ReadValue(u, d, "Contrast", 100, 0, 500);
                     s.StaggerAlign = ReadValue(u, d, "StaggerAlign", 1, 0, 1) != 0;
                     s.StripRepairEnabled = ReadValue(u, d, "StripRepairEnabled", 1, 0, 1) != 0;
                     s.StripMode = ReadValue(u, d, "StripMode", 0, 0, 2);
                     s.StripX = ReadValue(u, d, "StripX", 426, 1, 2478);
-                    s.StripWidth = ReadValue(u, d, "StripWidth", 3, 1, 64);
-                    s.StripStrength = ReadValue(u, d, "StripStrength", 100, 0, 100);
+                    s.StripWidth = ReadValue(u, d, "StripWidth", 3, 1, 2478);
+                    s.StripStrength = ReadValue(u, d, "StripStrength", 100, 0, 1000);
+                    s.StripBandsFlat = ReadBands(u, d, s.StripX, s.StripWidth);
                 }
             }
             catch { }
@@ -110,9 +169,12 @@ namespace CanoScanControlPanel
                 k.SetValue("StaggerAlign", s.StaggerAlign ? 1 : 0, RegistryValueKind.DWord);
                 k.SetValue("StripRepairEnabled", s.StripRepairEnabled ? 1 : 0, RegistryValueKind.DWord);
                 k.SetValue("StripMode", s.StripMode, RegistryValueKind.DWord);
-                k.SetValue("StripX", s.StripX, RegistryValueKind.DWord);
-                k.SetValue("StripWidth", s.StripWidth, RegistryValueKind.DWord);
-                k.SetValue("StripStrength", s.StripStrength, RegistryValueKind.DWord);
+                int[] bands = s.StripBandsFlat;
+                int firstX = (bands != null && bands.Length >= 2) ? bands[0] : s.StripX;
+                k.SetValue("StripX", Clamp(firstX, 1, 2478), RegistryValueKind.DWord);
+                k.SetValue("StripWidth", Clamp(s.StripWidth, 1, 2478), RegistryValueKind.DWord);
+                k.SetValue("StripBands", FormatBands(bands), RegistryValueKind.String);
+                k.SetValue("StripStrength", Clamp(s.StripStrength, 0, 1000), RegistryValueKind.DWord);
             }
         }
     }
@@ -283,26 +345,36 @@ namespace CanoScanControlPanel
         static void ApplyManual(byte[] data, int off, int width, int strength, ScanSettings s)
         {
             if (strength <= 0) return;
-            int x0 = (s.StripX * width + 1240) / 2480;
-            int w = (s.StripWidth * width + 1240) / 2480;
-            if (w < 1) w = 1;
-            if (x0 < 1) x0 = 1;
-            if (x0 + w > width - 1)
+            int[] bands = s.StripBandsFlat;
+            if (bands == null || bands.Length < 2)
             {
-                w = width - 1 - x0;
-                if (w < 1) return;
+                bands = new int[] { s.StripX, s.StripWidth };
             }
-            int x1 = x0 + w - 1;
-            int left = data[off + x0 - 1];
-            int right = data[off + x1 + 1];
-            int n = x1 - x0 + 2;
-            for (int x = x0; x <= x1; x++)
+            for (int bi = 0; bi + 1 < bands.Length; bi += 2)
             {
-                int t = x - x0 + 1;
-                int interp = (left * (n - 1 - t) + right * t) / (n - 1);
-                int orig = data[off + x];
-                int outv = (orig * (100 - strength) + interp * strength + 50) / 100;
-                data[off + x] = (byte)Clamp255(outv);
+                int refX = bands[bi];
+                int refW = bands[bi + 1];
+                int x0 = (refX * width + 1240) / 2480;
+                int w = (refW * width + 1240) / 2480;
+                if (w < 1) w = 1;
+                if (x0 < 1) x0 = 1;
+                if (x0 + w > width - 1)
+                {
+                    w = width - 1 - x0;
+                    if (w < 1) continue;
+                }
+                int x1 = x0 + w - 1;
+                int left = data[off + x0 - 1];
+                int right = data[off + x1 + 1];
+                int n = x1 - x0 + 2;
+                for (int x = x0; x <= x1; x++)
+                {
+                    int t = x - x0 + 1;
+                    int interp = (left * (n - 1 - t) + right * t) / (n - 1);
+                    int orig = data[off + x];
+                    int outv = (orig * (100 - strength) + interp * strength + 50) / 100;
+                    data[off + x] = (byte)Clamp255(outv);
+                }
             }
         }
 

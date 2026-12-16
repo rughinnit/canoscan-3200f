@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <stdarg.h>
 #include <string.h>
+#include <wchar.h>
 
 /* Minimal local TWAIN data-source ABI definitions (written for this project). */
 typedef unsigned short TW_UINT16;
@@ -96,6 +97,9 @@ typedef struct {
     int StripX;
     int StripWidth;
     int StripStrength;
+    int StripBandCount;
+    int StripBandX[64];
+    int StripBandW[64];
 } ScanSettings;
 
 static HINSTANCE g_self = NULL;
@@ -256,6 +260,9 @@ static void settings_defaults(ScanSettings* s)
     s->StripX = 426;
     s->StripWidth = 3;
     s->StripStrength = 100;
+    s->StripBandCount = 1;
+    s->StripBandX[0] = 426;
+    s->StripBandW[0] = 3;
 }
 
 static int reg_read_setting(HKEY root, const wchar_t* subkey, const wchar_t* name, int* out)
@@ -269,6 +276,58 @@ static int reg_read_setting(HKEY root, const wchar_t* subkey, const wchar_t* nam
     if (!ok) return 0;
     *out = (int)v;
     return 1;
+}
+
+static int reg_read_string(HKEY root, const wchar_t* subkey, const wchar_t* name, wchar_t* out, int outChars)
+{
+    HKEY k;
+    if (!out || outChars <= 0) return 0;
+    if (RegOpenKeyExW(root, subkey, 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return 0;
+    DWORD type = 0, size = (DWORD)(outChars * sizeof(wchar_t));
+    LONG rc = RegQueryValueExW(k, name, NULL, &type, (BYTE*)out, &size);
+    RegCloseKey(k);
+    if (rc != ERROR_SUCCESS || (type != REG_SZ && type != REG_EXPAND_SZ)) return 0;
+    out[outChars - 1] = 0;
+    return 1;
+}
+
+static void parse_strip_bands(const wchar_t* text, ScanSettings* s)
+{
+    s->StripBandCount = 0;
+    const wchar_t* p = text;
+    while (p && *p && s->StripBandCount < 64) {
+        wchar_t* end = NULL;
+        long x = wcstol(p, &end, 10);
+        if (end == p || !end || *end != ':') {
+            while (*p && *p != ';') p++;
+            if (*p == ';') p++;
+            continue;
+        }
+        p = end + 1;
+        long w = wcstol(p, &end, 10);
+        if (end == p || !end) {
+            while (*p && *p != ';') p++;
+            if (*p == ';') p++;
+            continue;
+        }
+        p = end;
+        if (*p == ';') p++;
+        else if (*p) {
+            while (*p && *p != ';') p++;
+            if (*p == ';') p++;
+        }
+        if (x < 1) x = 1;
+        if (x > 2478) x = 2478;
+        if (w < 1) w = 1;
+        if (w > 2478) w = 2478;
+        if (x + w > 2479) {
+            w = 2479 - x;
+            if (w < 1) w = 1;
+        }
+        s->StripBandX[s->StripBandCount] = (int)x;
+        s->StripBandW[s->StripBandCount] = (int)w;
+        s->StripBandCount++;
+    }
 }
 
 static int setting_get(const wchar_t* name, int def, int lo, int hi)
@@ -287,18 +346,31 @@ static void load_scan_settings(ScanSettings* s)
     settings_defaults(s);
     s->DefaultColorMode = setting_get(L"DefaultColorMode", s->DefaultColorMode, 0, 1);
     s->ColorFineEnabled = setting_get(L"ColorFineEnabled", s->ColorFineEnabled, 0, 1);
-    s->ColorStrength = setting_get(L"ColorStrength", s->ColorStrength, 0, 100);
+    s->ColorStrength = setting_get(L"ColorStrength", s->ColorStrength, 0, 1000);
     s->RedBlend = setting_get(L"RedBlend", s->RedBlend, 0, 100);
-    s->TintMG = setting_get(L"TintMG", s->TintMG, -30, 30);
-    s->TintBY = setting_get(L"TintBY", s->TintBY, -30, 30);
-    s->Brightness = setting_get(L"Brightness", s->Brightness, -40, 40);
-    s->Contrast = setting_get(L"Contrast", s->Contrast, 75, 125);
+    s->TintMG = setting_get(L"TintMG", s->TintMG, -255, 255);
+    s->TintBY = setting_get(L"TintBY", s->TintBY, -255, 255);
+    s->Brightness = setting_get(L"Brightness", s->Brightness, -255, 255);
+    s->Contrast = setting_get(L"Contrast", s->Contrast, 0, 500);
     s->StaggerAlign = setting_get(L"StaggerAlign", s->StaggerAlign, 0, 1);
     s->StripRepairEnabled = setting_get(L"StripRepairEnabled", s->StripRepairEnabled, 0, 1);
     s->StripMode = setting_get(L"StripMode", s->StripMode, 0, 2);
     s->StripX = setting_get(L"StripX", s->StripX, 1, 2478);
-    s->StripWidth = setting_get(L"StripWidth", s->StripWidth, 1, 64);
-    s->StripStrength = setting_get(L"StripStrength", s->StripStrength, 0, 100);
+    s->StripWidth = setting_get(L"StripWidth", s->StripWidth, 1, 2478);
+    s->StripStrength = setting_get(L"StripStrength", s->StripStrength, 0, 1000);
+    {
+        wchar_t bands[2048];
+        int have = 0;
+        if (reg_read_string(HKEY_CURRENT_USER, L"Software\\CanoScan3200F\\ScanSettings", L"StripBands", bands, 2048)) have = 1;
+        else if (reg_read_string(HKEY_LOCAL_MACHINE, L"Software\\CanoScan3200F\\Defaults", L"StripBands", bands, 2048)) have = 1;
+        if (have) {
+            parse_strip_bands(bands, s);
+        } else {
+            s->StripBandCount = 1;
+            s->StripBandX[0] = s->StripX;
+            s->StripBandW[0] = s->StripWidth;
+        }
+    }
 }
 
 static int save_setting_dword(const wchar_t* name, int value)
@@ -374,24 +446,26 @@ static void repair_interp_channel(BYTE* row, int w, int ch, const int* spans, in
 static void repair_manual_channel(BYTE* row, int w, int ch, int strength, const ScanSettings* s)
 {
     if (strength <= 0) return;
-    int x0 = (s->StripX * w + 1240) / 2480;
-    int width = (s->StripWidth * w + 1240) / 2480;
-    if (width < 1) width = 1;
-    if (x0 < 1) x0 = 1;
-    if (x0 + width > w - 1) {
-        width = w - 1 - x0;
-        if (width < 1) return;
-    }
-    int x1 = x0 + width - 1;
-    int left = row[(x0 - 1) * 3 + ch];
-    int right = row[(x1 + 1) * 3 + ch];
-    int n = x1 - x0 + 2;
-    for (int x = x0; x <= x1; x++) {
-        int t = x - x0 + 1;
-        int interp = (left * (n - 1 - t) + right * t) / (n - 1);
-        int idx = x * 3 + ch;
-        int orig = row[idx];
-        row[idx] = (BYTE)clamp255((orig * (100 - strength) + interp * strength + 50) / 100);
+    for (int bi = 0; bi < s->StripBandCount; bi++) {
+        int x0 = (s->StripBandX[bi] * w + 1240) / 2480;
+        int width = (s->StripBandW[bi] * w + 1240) / 2480;
+        if (width < 1) width = 1;
+        if (x0 < 1) x0 = 1;
+        if (x0 + width > w - 1) {
+            width = w - 1 - x0;
+            if (width < 1) continue;
+        }
+        int x1 = x0 + width - 1;
+        int left = row[(x0 - 1) * 3 + ch];
+        int right = row[(x1 + 1) * 3 + ch];
+        int n = x1 - x0 + 2;
+        for (int x = x0; x <= x1; x++) {
+            int t = x - x0 + 1;
+            int interp = (left * (n - 1 - t) + right * t) / (n - 1);
+            int idx = x * 3 + ch;
+            int orig = row[idx];
+            row[idx] = (BYTE)clamp255((orig * (100 - strength) + interp * strength + 50) / 100);
+        }
     }
 }
 

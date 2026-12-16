@@ -97,13 +97,15 @@ Use the docked right-side Advanced settings panel in `CanoScan Control Panel` wh
 
 - `Color estimation` (applies only to `Color (estimated RGB)` in the panel and `Estimated RGB` in the patched TWAIN popup):
   - `Enable fine color controls`: default on. When off, the panel uses `B_wb = B * 1.047`, `R = (G + B_wb) / 2` and the TWAIN proxy uses `B_wb = B * 237 / 256`, `R = (G + B_wb) / 2`.
-  - Color strength from blue deviation 0..100 (default 75); red blend green-only 0 to blue-weighted 100 (default 50); magenta/green tint -30..30 (default 0); yellow/blue tint -30..30 (default 0); brightness -40..40 (default 0); contrast 75..125 (default 100); direct-USB green/blue stagger alignment (default on).
+  - Color strength from blue deviation 0..1000 (default 75); red blend green-only 0 to blue-weighted 100 (default 50); magenta/green tint -255..255 (default 0); yellow/blue tint -255..255 (default 0); brightness -255..255 (default 0); contrast 0..500 (default 100); direct-USB green/blue stagger alignment (default on).
 - `Vertical strip / column repair`:
   - `Enable vertical strip repair`: default on.
-  - Repair mode: `Calibrated scanner columns` (default, per-channel defect tables for this scanner unit), `Manual fixed column band` (X 1..2478 at reference width 2480, default 426; width 1..64, default 3), or `Auto detect isolated 1 px lines`.
-  - Repair strength 0..100 (default 100).
+  - Repair mode: `Calibrated scanner columns` (default, per-channel defect tables for this scanner unit), `Manual strips (click/drag preview)`, or `Auto detect isolated 1 px lines`.
+  - `New strip width (reference px)` 1..2478 (default 3), used when clicking once on the preview. Dragging across a strip on the preview sets both its position and width directly.
+  - `Pick strips on preview`: click a vertical strip to add it, or drag horizontally across the strip to add it with the dragged width. Multiple strips are supported; each is shown as a red overlay on the preview, listed in the strip list, and can be removed individually or cleared.
+  - `Repair strength` 0..1000 (default 100); values above 100% apply extrapolated correction.
 - `Reset defaults` restores all compiled defaults.
 
 The patched TWAIN color-mode popup shows `Enable fine color controls` and `Enable vertical strip repair` checkboxes and uses the saved settings written by the control panel (plus any per-scan checkbox changes). Tune the detailed values in the control panel live preview first with ScanGear closed; close the control panel before scanning from ScanGear or another TWAIN app. Settings are stored per-user in `HKCU\Software\CanoScan3200F\ScanSettings`; the installer writes machine defaults to `HKLM\Software\CanoScan3200F\Defaults`.
 
-The calibrated strip tables and direct-USB stagger compensation were measured on the tested CanoScan 3200F unit. On another unit with different optics or without the vertical band, disable strip repair or use `Auto detect` / `Manual` mode. The red channel hardware fault is not repaired by column interpolation; red-only content in Estimated RGB still appears neutral gray.
+The calibrated strip tables and direct-USB stagger compensation were measured on the tested CanoScan 3200F unit. On another unit with different optics or without the vertical band, disable strip repair or use `Auto detect` or interactive `Manual strips`. The red channel hardware fault is not repaired by column interpolation; red-only content in Estimated RGB still appears neutral gray.

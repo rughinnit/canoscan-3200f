@@ -20,7 +20,7 @@ namespace CanoScan3200FSetup
     static class InstallerEngine
     {
         public const string ProductName = "CanoScan 3200F";
-        public const string Version = "1.0.5";
+        public const string Version = "1.0.6";
         static readonly string LogPath = Path.Combine(Path.GetTempPath(), "CanoScan3200F-install.log");
         public static Action<string> Status;
 
@@ -103,6 +103,7 @@ namespace CanoScan3200FSetup
                 key.SetValue("StripMode", 0, RegistryValueKind.DWord);
                 key.SetValue("StripX", 426, RegistryValueKind.DWord);
                 key.SetValue("StripWidth", 3, RegistryValueKind.DWord);
+                key.SetValue("StripBands", "426:3", RegistryValueKind.String);
                 key.SetValue("StripStrength", 100, RegistryValueKind.DWord);
             }
             Log("Wrote machine scan defaults to HKLM\\Software\\CanoScan3200F\\Defaults");

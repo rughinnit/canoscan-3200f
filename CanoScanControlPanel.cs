@@ -111,6 +111,10 @@ namespace CanoScanControlPanel
         object previewRebuildLock = new object();
         bool previewRebuildBusy = false;
         bool previewRebuildAgain = false;
+        bool stripDragActive = false;
+        int stripDragStartRef = 0;
+        int stripDragCurrentRef = 0;
+        bool stripDragMoved = false;
 
         public MainForm()
         {
@@ -118,7 +122,7 @@ namespace CanoScanControlPanel
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(1480, 738);
+            ClientSize = new Size(1480, 760);
             Font = new Font("Segoe UI", 9.5f);
             BackColor = SystemColors.Control;
             activeSettings = scanSettings.Clone();
@@ -370,6 +374,10 @@ namespace CanoScanControlPanel
             picPreview.BorderStyle = BorderStyle.FixedSingle;
             picPreview.BackColor = Color.FromArgb(40, 40, 40);
             picPreview.SizeMode = PictureBoxSizeMode.Zoom;
+            picPreview.Paint += PicPreview_Paint;
+            picPreview.MouseDown += PicPreview_MouseDown;
+            picPreview.MouseMove += PicPreview_MouseMove;
+            picPreview.MouseUp += PicPreview_MouseUp;
             previewBox.Controls.Add(picPreview);
 
             lblPreviewInfo = new Label();
@@ -397,7 +405,7 @@ namespace CanoScanControlPanel
 
             settingsPanel = new AdvancedSettingsPanel(scanSettings);
             settingsPanel.Location = new Point(920, 12);
-            settingsPanel.Size = new Size(548, 720);
+            settingsPanel.Size = new Size(548, 744);
             settingsPanel.SettingsChanged += delegate(ScanSettings s) { AdvancedSettingsChanged(s); };
             Controls.Add(settingsPanel);
 
@@ -942,6 +950,140 @@ namespace CanoScanControlPanel
                 settingsTimer.Stop();
                 settingsTimer.Start();
             }
+            try { picPreview.Invalidate(); } catch { }
+        }
+
+        Rectangle GetPreviewImageRect()
+        {
+            if (previewBitmap == null) return Rectangle.Empty;
+            int cw = picPreview.ClientSize.Width;
+            int ch = picPreview.ClientSize.Height;
+            if (cw <= 0 || ch <= 0) return Rectangle.Empty;
+            double sx = (double)cw / previewBitmap.Width;
+            double sy = (double)ch / previewBitmap.Height;
+            double scale = Math.Min(sx, sy);
+            int dw = (int)Math.Round(previewBitmap.Width * scale);
+            int dh = (int)Math.Round(previewBitmap.Height * scale);
+            int ox = (cw - dw) / 2;
+            int oy = (ch - dh) / 2;
+            return new Rectangle(ox, oy, dw, dh);
+        }
+
+        bool TryMapPreviewToReferenceX(int mouseX, out int refX)
+        {
+            refX = 0;
+            Rectangle r = GetPreviewImageRect();
+            if (r.Width <= 0 || mouseX < r.Left || mouseX >= r.Right) return false;
+            double frac = (mouseX - r.Left) / (double)r.Width;
+            refX = (int)Math.Round(frac * 2480.0);
+            if (refX < 1) refX = 1;
+            if (refX > 2478) refX = 2478;
+            return true;
+        }
+
+        void DrawStripOverlay(Graphics g, Rectangle imgRect, int xRef, int widthRef, Color fillColor, Color lineColor)
+        {
+            float x = imgRect.Left + (float)(xRef / 2480.0 * imgRect.Width);
+            float w = Math.Max(2f, (float)(widthRef / 2480.0 * imgRect.Width));
+            if (x < imgRect.Left) { w -= imgRect.Left - x; x = imgRect.Left; }
+            if (x + w > imgRect.Right) w = imgRect.Right - x;
+            if (w <= 0) return;
+            using (SolidBrush brush = new SolidBrush(fillColor))
+            using (Pen pen = new Pen(lineColor, 2f))
+            {
+                g.FillRectangle(brush, x, imgRect.Top, w, imgRect.Height);
+                g.DrawRectangle(pen, x, imgRect.Top, w, imgRect.Height);
+            }
+        }
+
+        void PicPreview_Paint(object sender, PaintEventArgs e)
+        {
+            if (previewBitmap == null || settingsPanel == null) return;
+            bool manualOverlay = scanSettings.StripRepairEnabled && scanSettings.StripMode == 1;
+            bool picking = settingsPanel.IsStripPicking;
+            if (!manualOverlay && !stripDragActive) return;
+            Rectangle r = GetPreviewImageRect();
+            if (r.Width <= 0 || r.Height <= 0) return;
+            if (manualOverlay)
+            {
+                int[] flat = settingsPanel.GetBandsFlat();
+                for (int i = 0; i + 1 < flat.Length; i += 2)
+                {
+                    DrawStripOverlay(e.Graphics, r, flat[i], flat[i + 1], Color.FromArgb(55, 255, 30, 30), Color.FromArgb(230, 255, 40, 40));
+                }
+            }
+            if (stripDragActive)
+            {
+                int xRef, wRef;
+                if (stripDragMoved)
+                {
+                    int lo = Math.Min(stripDragStartRef, stripDragCurrentRef);
+                    int hi = Math.Max(stripDragStartRef, stripDragCurrentRef);
+                    xRef = lo;
+                    wRef = Math.Max(1, hi - lo + 1);
+                }
+                else
+                {
+                    wRef = Math.Max(1, settingsPanel.NewStripWidthReference);
+                    xRef = stripDragStartRef - wRef / 2;
+                }
+                DrawStripOverlay(e.Graphics, r, xRef, wRef, Color.FromArgb(75, 255, 210, 0), Color.FromArgb(255, 255, 220, 0));
+            }
+        }
+
+        void PicPreview_MouseDown(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || previewBitmap == null || settingsPanel == null || !settingsPanel.IsStripPicking) return;
+            int refX;
+            if (!TryMapPreviewToReferenceX(e.X, out refX)) return;
+            stripDragActive = true;
+            stripDragStartRef = refX;
+            stripDragCurrentRef = refX;
+            stripDragMoved = false;
+            try { picPreview.Capture = true; } catch { }
+            picPreview.Invalidate();
+        }
+
+        void PicPreview_MouseMove(object sender, MouseEventArgs e)
+        {
+            if (settingsPanel != null)
+            {
+                Cursor target = settingsPanel.IsStripPicking ? Cursors.Cross : Cursors.Default;
+                if (picPreview.Cursor != target) picPreview.Cursor = target;
+            }
+            if (!stripDragActive) return;
+            int refX;
+            if (!TryMapPreviewToReferenceX(e.X, out refX)) return;
+            stripDragCurrentRef = refX;
+            if (Math.Abs(stripDragCurrentRef - stripDragStartRef) >= 2) stripDragMoved = true;
+            picPreview.Invalidate();
+        }
+
+        void PicPreview_MouseUp(object sender, MouseEventArgs e)
+        {
+            if (!stripDragActive) return;
+            int refX;
+            if (TryMapPreviewToReferenceX(e.X, out refX)) stripDragCurrentRef = refX;
+            stripDragActive = false;
+            try { picPreview.Capture = false; } catch { }
+            if (settingsPanel != null)
+            {
+                int xRef, wRef;
+                if (stripDragMoved)
+                {
+                    int lo = Math.Min(stripDragStartRef, stripDragCurrentRef);
+                    int hi = Math.Max(stripDragStartRef, stripDragCurrentRef);
+                    xRef = lo;
+                    wRef = Math.Max(1, hi - lo + 1);
+                }
+                else
+                {
+                    wRef = Math.Max(1, settingsPanel.NewStripWidthReference);
+                    xRef = stripDragStartRef - wRef / 2;
+                }
+                settingsPanel.AddStripFromPreview(xRef, wRef);
+            }
+            picPreview.Invalidate();
         }
 
         void SaveSettingsNow()

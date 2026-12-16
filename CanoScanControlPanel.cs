@@ -128,6 +128,7 @@ namespace CanoScanControlPanel
         bool warmingUp = false;
         bool lampWarmed = false;
         volatile bool cancelWarmupRequested = false;
+        volatile string warmupSummary = "";
         Button btnScanGear;
         bool scanGearActive = false;
         Process scanGearProcess;
@@ -448,18 +449,18 @@ namespace CanoScanControlPanel
             warmBox.Controls.Add(btnWarmup);
 
             Label warmSecLabel = new Label();
-            warmSecLabel.Text = "Warm-up time (s):";
+            warmSecLabel.Text = "Max warm-up (s):";
             warmSecLabel.AutoSize = true;
             warmSecLabel.Location = new Point(130, 28);
             warmBox.Controls.Add(warmSecLabel);
 
             nudWarmupSeconds = new NumericUpDown();
-            nudWarmupSeconds.Minimum = 5;
-            nudWarmupSeconds.Maximum = 300;
+            nudWarmupSeconds.Minimum = 10;
+            nudWarmupSeconds.Maximum = 600;
             nudWarmupSeconds.Increment = 5;
             nudWarmupSeconds.DecimalPlaces = 0;
-            nudWarmupSeconds.Value = Math.Max(5, Math.Min(300, scanSettings.WarmupSeconds));
-            nudWarmupSeconds.Location = new Point(252, 24);
+            nudWarmupSeconds.Value = Math.Max(10, Math.Min(600, scanSettings.WarmupSeconds));
+            nudWarmupSeconds.Location = new Point(260, 24);
             nudWarmupSeconds.Size = new Size(60, 24);
             warmBox.Controls.Add(nudWarmupSeconds);
 
@@ -860,6 +861,32 @@ namespace CanoScanControlPanel
             catch { }
         }
 
+        class LampLevels
+        {
+            public int RMin = 255, RMax = 0;
+            public int GMin = 255, GMax = 0;
+            public int BMin = 255, BMax = 0;
+        }
+
+        void PostWarmupPosition(int pos, bool atHome, string stateText)
+        {
+            Action update = delegate
+            {
+                if (IsDisposed) return;
+                lastKnownPos = pos;
+                lastHomeSensorAtHome = atHome;
+                positionTrusted = atHome && pos == 0;
+                lblPos.Text = FormatPositionText(pos);
+                if (!string.IsNullOrEmpty(stateText)) lblState.Text = stateText;
+            };
+            try
+            {
+                if (IsHandleCreated && InvokeRequired) BeginInvoke(update);
+                else update();
+            }
+            catch { }
+        }
+
         void StartWarmup()
         {
             if (warmingUp || scanning || moving || scanGearActive) return;
@@ -869,68 +896,354 @@ namespace CanoScanControlPanel
                 lblWarmupState.ForeColor = Color.Firebrick;
                 return;
             }
-            int ms = (int)nudWarmupSeconds.Value * 1000;
-            if (ms < 5000) ms = 5000;
+            int maxSeconds = (int)nudWarmupSeconds.Value;
+            if (maxSeconds < 10) maxSeconds = 10;
+            if (maxSeconds > 600) maxSeconds = 600;
             cancelWarmupRequested = false;
             warmingUp = true;
             lampWarmed = false;
+            warmupSummary = "";
             lblWarmupState.Text = "Lamp warming up...";
             lblWarmupState.ForeColor = Color.DarkBlue;
-            lblProgress.Text = "Lamp warm-up: " + (ms / 1000) + " s...";
+            lblProgress.Text = "Lamp warm-up: measuring lamp stability (max " + maxSeconds + " s)...";
             lblState.Text = "State: lamp warm-up in progress...";
             SetEnabledState();
-            PostWarmupLog("--- Warm-up start: lamp high, " + (ms / 1000) + " s settling ---");
+            PostWarmupLog("--- Warm-up start: adaptive 600 dpi level-scan settle, max " + maxSeconds + " s ---");
             bool on = false;
             try { on = InitLampOn(); }
             catch (Exception ex) { PostWarmupLog("Lamp-on error: " + ex.Message); }
             if (!on)
             {
                 PostWarmupLog("Warm-up aborted: lamp-on command failed");
-                CompleteWarmup(false);
+                CompleteWarmup(false, "lamp-on command failed");
                 return;
             }
             PostWarmupLog("Lamp control registers set; lamp high enabled");
-            Thread t = new Thread(delegate() { WarmupWorker(ms); });
+            Thread t = new Thread(delegate() { WarmupWorker(maxSeconds); });
             t.IsBackground = true;
             t.Name = "LampWarmup";
             t.Start();
         }
 
-        void WarmupWorker(int ms)
+        // Reference cs3200f r_move: sensor/register-guided relative move to an exact line.
+        bool MoveToWarmupLine(int target, out string detail)
+        {
+            detail = "";
+            if (h == new IntPtr(-1)) { detail = "scanner disconnected"; return false; }
+            if (target < SoftMinLines || target > bottomLimit) { detail = "target line " + target + " outside safe range"; return false; }
+            byte[] st;
+            if (!ReadStatusChecked(4, out st)) { detail = "status read failed before move"; return false; }
+            if (st[0] != 0x00 && st[0] != 0x1F) { detail = "scanner busy before move (0x" + st[0].ToString("X2") + ")"; return false; }
+            int cur = (st[2] << 8) | st[3];
+            if (cur == target)
+            {
+                PostWarmupPosition(cur, st[1] == 0, "State: warm-up carriage at line " + cur);
+                return true;
+            }
+            bool back = target < cur;
+            int dist = Math.Abs(target - cur);
+            if (dist > 0xFFFF) { detail = "move distance too large"; return false; }
+            if (!SetMoveCurveAndMotor()) { detail = "move ramp/motor setup failed"; return false; }
+            byte[] cmd = new byte[5];
+            cmd[0] = 0;
+            cmd[1] = (byte)((dist >> 8) & 0xFF);
+            cmd[2] = (byte)(dist & 0xFF);
+            cmd[3] = 2;
+            cmd[4] = 0;
+            if (!CmdOut(back ? 0x0024u : 0x0023u, cmd)) { detail = "move command failed"; return false; }
+            int lastPos = cur;
+            for (int i = 0; i < 400; i++)
+            {
+                Thread.Sleep(50);
+                if (cancelWarmupRequested || IsDisposed) { detail = "cancelled"; return false; }
+                byte[] s;
+                if (!ReadStatusChecked(4, out s)) { detail = "status read failed while moving at line " + lastPos; return false; }
+                int pos = (s[2] << 8) | s[3];
+                lastPos = pos;
+                PostWarmupPosition(pos, s[1] == 0, "State: warm-up moving carriage to line " + target + "...");
+                if (pos == target) return true;
+            }
+            detail = "move stopped before target " + target + " (last line " + lastPos + ")";
+            return false;
+        }
+
+        // Reference cs3200f r_level_scan at 600 dpi, color, single stationary line at line 420.
+        LampLevels ReadLampLevels600(out string failure)
+        {
+            failure = "";
+            if (cancelWarmupRequested || IsDisposed) { failure = "cancelled"; return null; }
+            string moveDetail;
+            if (!MoveToWarmupLine(420, out moveDetail))
+            {
+                failure = "move to level-scan line 420 failed: " + moveDetail;
+                return null;
+            }
+            try
+            {
+                UploadScanParamTable(600);
+            }
+            catch (Exception ex)
+            {
+                failure = "600 dpi parameter upload failed: " + ex.Message;
+                return null;
+            }
+            byte[] cmd = new byte[29];
+            cmd[0] = (byte)(1666 & 0xFF);
+            cmd[1] = (byte)((1666 >> 8) & 0xFF);
+            cmd[2] = (byte)(600 & 0xFF);
+            cmd[3] = (byte)((600 >> 8) & 0xFF);
+            cmd[4] = 3;
+            cmd[5] = 0x40;
+            cmd[9] = 10;
+            cmd[24] = (byte)(600 & 0xFF);
+            cmd[25] = (byte)((600 >> 8) & 0xFF);
+            if (!CmdOut(0x0031, cmd))
+            {
+                failure = "level-scan command 0x0031 failed";
+                return null;
+            }
+            const int samplesPerChannel = 5120;
+            const int totalBytes = samplesPerChannel * 3;
+            byte[] scan = new byte[totalBytes];
+            int received = 0;
+            bool readOk = true;
+            int readErr = 0;
+            Stopwatch readSw = Stopwatch.StartNew();
+            while (received < totalBytes)
+            {
+                int want = totalBytes - received;
+                byte[] chunk;
+                int err;
+                if (!BulkRead(want, 8000, out chunk, out err))
+                {
+                    readOk = false;
+                    readErr = err;
+                    break;
+                }
+                if (chunk.Length == 0)
+                {
+                    readOk = false;
+                    readErr = -1;
+                    break;
+                }
+                int take = Math.Min(chunk.Length, want);
+                Buffer.BlockCopy(chunk, 0, scan, received, take);
+                received += take;
+                if (readSw.ElapsedMilliseconds > 30000)
+                {
+                    readOk = false;
+                    readErr = -2;
+                    break;
+                }
+            }
+            bool resetOk = ResetScanWait();
+            if (!readOk)
+            {
+                failure = "level-scan bulk read failed at byte " + received + " of " + totalBytes + " (err=" + readErr + ")";
+                return null;
+            }
+            if (!resetOk)
+            {
+                failure = "level-scan reset state wait failed";
+                return null;
+            }
+            LampLevels levels = new LampLevels();
+            int gOff = samplesPerChannel;
+            int bOff = samplesPerChannel * 2;
+            for (int i = 0; i < samplesPerChannel; i++)
+            {
+                int r = scan[i];
+                int g = scan[gOff + i];
+                int b = scan[bOff + i];
+                if (r < levels.RMin) levels.RMin = r;
+                if (r > levels.RMax) levels.RMax = r;
+                if (g < levels.GMin) levels.GMin = g;
+                if (g > levels.GMax) levels.GMax = g;
+                if (b < levels.BMin) levels.BMin = b;
+                if (b > levels.BMax) levels.BMax = b;
+            }
+            return levels;
+        }
+
+        void LogLampLevels(int sample, LampLevels lv)
+        {
+            PostWarmupLog("Level scan " + sample + " (600 dpi, line 420): R " + lv.RMin + ".." + lv.RMax +
+                " G " + lv.GMin + ".." + lv.GMax + " B " + lv.BMin + ".." + lv.BMax);
+        }
+
+        bool WarmupCountdown(int totalMs, int sampleNumber, Stopwatch totalSw, int maxMs)
         {
             Stopwatch sw = Stopwatch.StartNew();
-            int lastLoggedSec = -1;
-            while (true)
+            int lastSec = -1;
+            while (sw.ElapsedMilliseconds < totalMs)
             {
-                if (cancelWarmupRequested || IsDisposed)
-                {
-                    PostWarmupLog("Warm-up cancelled");
-                    CompleteWarmup(false);
-                    return;
-                }
-                int elapsed = (int)sw.ElapsedMilliseconds;
-                if (elapsed >= ms) break;
-                int remain = ms - elapsed;
+                if (cancelWarmupRequested || IsDisposed) return false;
+                if (totalSw.ElapsedMilliseconds >= maxMs) return false;
+                int remain = totalMs - (int)sw.ElapsedMilliseconds;
                 int sec = (remain + 999) / 1000;
-                SetWarmupState("Lamp warming up: " + sec + " s remaining", Color.DarkBlue);
-                if (sec != lastLoggedSec && (sec % 5 == 0 || sec <= 3))
+                if (sec != lastSec)
                 {
-                    lastLoggedSec = sec;
-                    PostWarmupLog("Lamp settling: " + sec + " s remaining (" + (elapsed / 1000.0).ToString("0.0") + " s elapsed)");
+                    lastSec = sec;
+                    SetWarmupState("Lamp: checking stability; next sample in " + sec + " s", Color.DarkBlue);
                 }
                 Thread.Sleep(Math.Min(100, Math.Max(1, remain)));
             }
-            if (cancelWarmupRequested || IsDisposed)
-            {
-                PostWarmupLog("Warm-up cancelled");
-                CompleteWarmup(false);
-                return;
-            }
-            PostWarmupLog("Lamp warm-up complete (" + sw.ElapsedMilliseconds + " ms elapsed); lamp should be stable");
-            CompleteWarmup(true);
+            return !(cancelWarmupRequested || IsDisposed);
         }
 
-        void CompleteWarmup(bool success)
+        // Port of Canon cs3200f r_lamp_settle: AFE lamp settings, repeated 600 dpi
+        // single-line level scans 5 s apart, sum-of-endpoint differences < 3, then home.
+        void WarmupWorker(int maxSeconds)
+        {
+            Stopwatch totalSw = Stopwatch.StartNew();
+            int maxMs = maxSeconds * 1000;
+            bool settled = false;
+            string failure = null;
+            string summary = "";
+            try
+            {
+                PostWarmupLog("Preparing level scan: AFE offsets 0x60 gains 0x4B, gamma identity, null shading, 600 dpi tables");
+                SetAfe(0x60, 0x60, 0x60, 0x4B, 0x4B, 0x4B);
+                UploadGammaIdentity();
+                UploadNullShading();
+                SetupScanTables(600, 1666);
+                PostWarmupLog("Level-scan state ready; moving to stationary test line 420 (0.175 in)");
+                int checks = 0;
+                int scanCount = 0;
+                bool havePrev = false;
+                LampLevels prev = null;
+                while (!settled)
+                {
+                    if (cancelWarmupRequested || IsDisposed) { failure = "cancelled"; break; }
+                    if (totalSw.ElapsedMilliseconds >= maxMs)
+                    {
+                        failure = "max warm-up time reached (" + (totalSw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s)";
+                        break;
+                    }
+                    string scanFailure;
+                    LampLevels cur = ReadLampLevels600(out scanFailure);
+                    if (cur == null)
+                    {
+                        failure = scanFailure == "cancelled" ? "cancelled" : "level scan failed: " + scanFailure;
+                        break;
+                    }
+                    scanCount++;
+                    LogLampLevels(scanCount, cur);
+                    if (!havePrev)
+                    {
+                        if ((cur.RMax - cur.RMin) < 10 && (cur.GMax - cur.GMin) < 10 && (cur.BMax - cur.BMin) < 10)
+                            PostWarmupLog("Warning: all channel ranges are below 10; lamp may not be on");
+                        prev = cur;
+                        havePrev = true;
+                    }
+                    else
+                    {
+                        int diff = (cur.RMin - prev.RMin) + (cur.RMax - prev.RMax)
+                            + (cur.GMin - prev.GMin) + (cur.GMax - prev.GMax)
+                            + (cur.BMin - prev.BMin) + (cur.BMax - prev.BMax);
+                        checks++;
+                        PostWarmupLog("Lamp settle check " + checks + ": diff=" + diff + " (settled when |diff| < 3)");
+                        if (Math.Abs(diff) < 3)
+                        {
+                            settled = true;
+                            summary = (totalSw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s";
+                            PostWarmupLog("Lamp settled: |diff|=" + Math.Abs(diff) + " after " + checks + " interval(s) and " +
+                                (totalSw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s");
+                            break;
+                        }
+                        prev = cur;
+                        if (checks >= 30)
+                        {
+                            failure = "lamp did not settle after 30 checks";
+                            break;
+                        }
+                    }
+                    if (totalSw.ElapsedMilliseconds >= maxMs)
+                    {
+                        failure = "max warm-up time reached (" + (totalSw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s)";
+                        break;
+                    }
+                    int sleepMs = 5000;
+                    int remaining = maxMs - (int)totalSw.ElapsedMilliseconds;
+                    if (sleepMs > remaining) sleepMs = remaining;
+                    if (sleepMs <= 0)
+                    {
+                        failure = "max warm-up time reached";
+                        break;
+                    }
+                    SetWarmupState("Lamp: sample " + scanCount + " taken; waiting 5 s...", Color.DarkBlue);
+                    if (!WarmupCountdown(sleepMs, scanCount + 1, totalSw, maxMs))
+                    {
+                        if (cancelWarmupRequested || IsDisposed) failure = "cancelled";
+                        else failure = "max warm-up time reached (" + (totalSw.ElapsedMilliseconds / 1000.0).ToString("0.0") + " s)";
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = "warm-up error: " + ex.Message;
+                PostWarmupLog("Warm-up error: " + ex.Message);
+            }
+
+            if (h != new IntPtr(-1) && !IsDisposed)
+            {
+                try
+                {
+                    PostWarmupLog("Warm-up finishing: returning carriage to sensor home");
+                    string homeDetail;
+                    bool homeOk = RunSensorHomeCore(delegate(byte[] s)
+                    {
+                        int pos = (s[2] << 8) | s[3];
+                        PostWarmupPosition(pos, s[1] == 0, "State: warm-up auto-homing carriage...");
+                    }, out homeDetail);
+                    if (homeOk)
+                    {
+                        PostWarmupPosition(0, true, "State: lamp warm-up finished at home");
+                        PostWarmupLog("Warm-up auto-home confirmed at line 0");
+                    }
+                    else
+                    {
+                        PostWarmupLog("Warm-up auto-home not confirmed: " + homeDetail);
+                        if (settled)
+                        {
+                            settled = false;
+                            failure = "auto-home not confirmed: " + homeDetail;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    PostWarmupLog("Warm-up auto-home error: " + ex.Message);
+                    if (settled)
+                    {
+                        settled = false;
+                        failure = "auto-home error: " + ex.Message;
+                    }
+                }
+            }
+
+            if (cancelWarmupRequested || IsDisposed)
+            {
+                settled = false;
+                if (failure == null) failure = "cancelled";
+                PostWarmupLog("Warm-up cancelled");
+            }
+            else if (settled)
+            {
+                warmupSummary = summary;
+                PostWarmupLog("Adaptive lamp warm-up complete: settled in " + summary + " (max " + maxSeconds + " s)");
+            }
+            else
+            {
+                if (failure == null) failure = "not settled";
+                warmupSummary = failure;
+                PostWarmupLog("Adaptive lamp warm-up failed: " + failure);
+            }
+            CompleteWarmup(settled, failure);
+        }
+
+        void CompleteWarmup(bool success, string failureReason)
         {
             Action done = delegate
             {
@@ -939,14 +1252,15 @@ namespace CanoScanControlPanel
                 lampWarmed = success;
                 if (success)
                 {
-                    lblWarmupState.Text = "Lamp: warm (" + ((int)nudWarmupSeconds.Value) + " s)";
+                    lblWarmupState.Text = "Lamp: warm (settled in " + warmupSummary + ")";
                     lblWarmupState.ForeColor = Color.DarkGreen;
-                    lblProgress.Text = "Warm-up complete; ready for preview or capture.";
+                    lblProgress.Text = "Lamp settled (measured); ready for preview or capture.";
                 }
                 else
                 {
-                    lblWarmupState.Text = "Lamp: warm-up not complete; click Warm up lamp";
+                    lblWarmupState.Text = "Lamp: not settled; click Warm up lamp";
                     lblWarmupState.ForeColor = Color.Firebrick;
+                    lblProgress.Text = "Lamp warm-up not complete: " + (failureReason ?? "not settled") + ". Click Warm up lamp.";
                 }
                 SetEnabledState();
                 UpdateStatus();
@@ -1022,6 +1336,17 @@ namespace CanoScanControlPanel
             0x00, 0xe0, 0x0f, 0x3e, 0x10, 0x04, 0x40, 0x9a,
             0x62, 0x07, 0x9e };
 
+        // Reference cs3200f dd_param_600: CCD timing table for 600 dpi level scans.
+        static readonly byte[] dd_param_600 = new byte[] {
+            0xc0, 0xff, 0x03, 0x00, 0x00, 0x80, 0x03, 0x00,
+            0x00, 0x78, 0x00, 0x00, 0xc0, 0xff, 0xff, 0x3f,
+            0x40, 0x66, 0x66, 0x26, 0x00, 0x00, 0xe0, 0x01,
+            0x00, 0x3c, 0x3c, 0x3c, 0xe0, 0x1d, 0x06, 0x04,
+            0x14, 0x1d, 0x06, 0x18, 0x1d, 0x06, 0x01, 0x18,
+            0xf0, 0x00, 0x06, 0x80, 0xc0, 0xff, 0x03, 0x00,
+            0x00, 0x00, 0xfc, 0x3f, 0x10, 0x00, 0x40, 0x9a,
+            0x62, 0x07, 0x9e };
+
         void UploadGammaIdentity()
         {
             byte[] gd = new byte[0x2000];
@@ -1042,14 +1367,17 @@ namespace CanoScanControlPanel
             WriteByteReg(0xff4f, 2);
         }
 
-        void SetupScanTables(int dpi, int exp)
+        void UploadScanParamTable(int dpi)
         {
             int strideLen, stride1, stride2;
-            if (dpi == 75) { strideLen = 24; stride1 = 24; stride2 = 1; }
-            else if (dpi == 150) { strideLen = 16; stride1 = 8; stride2 = 1; }
-            else { strideLen = 16; stride1 = 4; stride2 = 1; }
+            byte[] baseParam;
+            if (dpi == 75) { strideLen = 24; stride1 = 24; stride2 = 1; baseParam = dd_param_300; }
+            else if (dpi == 150) { strideLen = 16; stride1 = 8; stride2 = 1; baseParam = dd_param_300; }
+            else if (dpi == 300) { strideLen = 16; stride1 = 4; stride2 = 1; baseParam = dd_param_300; }
+            else if (dpi == 600) { strideLen = 16; stride1 = 2; stride2 = 2; baseParam = dd_param_600; }
+            else throw new Exception("Unsupported parameter-table resolution " + dpi + " dpi.");
             byte[] param = new byte[512];
-            Array.Copy(dd_param_300, param, dd_param_300.Length);
+            Array.Copy(baseParam, param, baseParam.Length);
             param[0x01c0] = (byte)(strideLen - 1);
             for (int i = 0; i < strideLen; i++)
             {
@@ -1057,12 +1385,22 @@ namespace CanoScanControlPanel
                 if (i % stride2 == 0) param[0x180 + i] = 1;
             }
             MemWrite(0xf900, param);
+        }
+
+        void UploadScanRampsAndCurves(int exp)
+        {
             RampUpload(0xDD00, 256, 925, exp);
             RampUpload(0xE500, 256, exp, exp);
             RampUpload(0xF100, 512, 600, exp);
             byte[] curves = new byte[] { 0x00, 0xFF, 0x00, 0xFF, 0x01, 0xFF, 0x01, 0xFF, 0x03, 0xFF, 0x00 };
             CmdOutIdx(0x002b, 8, curves);
             CmdOut(0x0029, new byte[] { 0x00, 0x00, 0x00, 0x00, 0x00 });
+        }
+
+        void SetupScanTables(int dpi, int exp)
+        {
+            UploadScanParamTable(dpi);
+            UploadScanRampsAndCurves(exp);
         }
 
         // Reference cs3200f r_mcurve + r_motor: upload move ramp, set move params, motor level 3.
@@ -1341,7 +1679,7 @@ namespace CanoScanControlPanel
 
         void AdvancedSettingsChanged(ScanSettings s)
         {
-            int warmup = scanSettings != null ? scanSettings.WarmupSeconds : 30;
+            int warmup = scanSettings != null ? scanSettings.WarmupSeconds : 180;
             scanSettings = s.Clone();
             scanSettings.WarmupSeconds = warmup;
             activeSettings = s.Clone();

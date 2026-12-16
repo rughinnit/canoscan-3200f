@@ -20,7 +20,7 @@ namespace CanoScan3200FSetup
     static class InstallerEngine
     {
         public const string ProductName = "CanoScan 3200F";
-        public const string Version = "1.0.11";
+        public const string Version = "1.1.0";
         static readonly string LogPath = Path.Combine(Path.GetTempPath(), "CanoScan3200F-install.log");
         public static Action<string> Status;
 
@@ -91,7 +91,7 @@ namespace CanoScan3200FSetup
                 if (key == null) throw new Exception("Could not create machine defaults registry key.");
                 key.SetValue("SchemaVersion", 1, RegistryValueKind.DWord);
                 key.SetValue("DefaultColorMode", 1, RegistryValueKind.DWord);
-                key.SetValue("WarmupSeconds", 30, RegistryValueKind.DWord);
+                key.SetValue("WarmupSeconds", 180, RegistryValueKind.DWord);
                 key.SetValue("ColorFineEnabled", 1, RegistryValueKind.DWord);
                 key.SetValue("ColorStrength", 75, RegistryValueKind.DWord);
                 key.SetValue("RedBlend", 50, RegistryValueKind.DWord);

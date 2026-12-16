@@ -105,7 +105,7 @@ namespace CanoScanControlPanel
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(924, 724);
+            ClientSize = new Size(924, 738);
             Font = new Font("Segoe UI", 9.5f);
             BackColor = SystemColors.Control;
 
@@ -375,7 +375,7 @@ namespace CanoScanControlPanel
             Label lblCloseWarning = new Label();
             lblCloseWarning.AutoSize = false;
             lblCloseWarning.Location = new Point(14, 690);
-            lblCloseWarning.Size = new Size(896, 26);
+            lblCloseWarning.Size = new Size(896, 40);
             lblCloseWarning.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
             lblCloseWarning.ForeColor = Color.DarkRed;
             lblCloseWarning.Text = "IMPORTANT: Close this control panel before scanning with ScanGear or another TWAIN/WIA application. Only one program can use the scanner at a time.";

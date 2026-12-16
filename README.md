@@ -5,7 +5,7 @@ Native Windows 11 x64 stack for the Canon CanoScan 3200F scanner:
 - x64 Canon CNQ3200 USB/STI driver package (built from Canon ScanGear 8.5.1.1, locally signed) with the patched TWAIN proxy embedded as `CNQSG85\CISDS.DS` so Windows driver reinstalls keep it.
 - Patched ScanGear TWAIN data source (`cisds.ds` proxy) that works system-wide for 32-bit TWAIN applications.
 - Color mode popup before ScanGear: Estimated RGB or Raw RGB, optional fine color and strip-repair checkboxes, and a warning to close the control panel before scanning.
-- Control panel with carriage movement, sensor home, 150 dpi live preview, 150/300 dpi A4 capture, auto-home, channel selection, a modeless `Advanced settings...` dialog whose changes apply live to the running preview and save automatically, and an on-window warning to close it before scanning in ScanGear.
+- Control panel with carriage movement, sensor home, 150 dpi live preview, 150/300 dpi A4 capture, auto-home, channel selection, a docked right-side Advanced settings panel with synchronized sliders and numeric fields whose changes apply live to the preview and save automatically, and an on-window warning to close it before scanning in ScanGear.
 - Locally built single executable installer `CanoScan3200F-Setup.exe` combining driver, patched TWAIN proxy, firmware 0054, control panel, documentation, and license from local Canon inputs; the installer binary is not redistributed in this repository.
 
 ## New computer setup for a new user
@@ -76,7 +76,7 @@ Launch `CanoScan Control Panel` from the desktop or Start Menu and check:
 
 - The panel detects the scanner and shows `Position: 0 lines` and `Idle at home`.
 - On first use with a scanner whose firmware is not `00000054`, the panel uploads the bundled `firmware-0054.bin` automatically.
-- Select `Color (estimated RGB)` (or a grayscale channel) in the Preview channel dropdown, start `Start Live Preview (150 dpi)`, and click `Advanced settings...`. The settings window is modeless and live: change/toggle color or strip repair controls and the running or completed preview is reprocessed immediately from the buffered raw lines without rescanning; changes also save automatically for later scans.
+- Select `Color (estimated RGB)` (or a grayscale channel) in the Preview channel dropdown and start `Start Live Preview (150 dpi)`. The right side of the main window is the always-visible Advanced settings panel: each numeric field has a synchronized slider, and color or strip repair controls apply live to the running or completed preview by reprocessing the buffered raw lines without rescanning; changes also save automatically for later scans.
 - Verify strip removal and color adjustments only inside the control panel live preview. Do not open ScanGear or another TWAIN application while the control panel is open.
 - Try `Capture Full A4 Page to BMP` and confirm an image is saved under `%USERPROFILE%\Pictures\Scans`.
 - Close the control panel completely before moving to Step 6.
@@ -88,7 +88,7 @@ Launch `CanoScan Control Panel` from the desktop or Start Menu and check:
 2. Open a 32-bit TWAIN application and start a scan from the installed `CanoScan 3200/3200F` source.
 3. The patched proxy shows the `CanoScan 3200F - Color Mode` popup before ScanGear opens. Choose `Estimated RGB (recommended - removes red-channel bands)` or `Raw RGB`; the saved fine color and strip repair settings are used automatically, and the popup checkboxes let you enable/disable them for this session. Click `Continue to ScanGear`. If a warning message box says `CanoScanControlPanel is currently running`, close the control panel and click `Retry`, or click `Cancel` to abort.
 4. Use ScanGear to scan the page.
-5. Fine color values and strip repair mode/position/width/strength are adjusted in the control panel's live `Advanced settings...` dialog while previewing. The TWAIN popup shares the same saved settings after the panel is closed; do not try to adjust or verify them in ScanGear while the control panel is open.
+5. Fine color values and strip repair mode/position/width/strength are adjusted in the docked right-side Advanced settings panel while previewing. The TWAIN popup shares the same saved settings after the panel is closed; do not try to adjust or verify them in ScanGear while the control panel is open.
 
 ### New-user troubleshooting
 
@@ -173,8 +173,8 @@ Instead of a per-application launcher, the installer replaces `cisds.ds` with a 
 - Full captures: 150 dpi (1240 x 1754) and 300 dpi (2480 x 3508) BMP under `Pictures\Scans`.
 - After preview or capture finishes, the panel runs the reference sensor-guided home sequence `0x71` and waits for line 0 plus home sensor confirmation before re-enabling scan controls.
 - Channels: both preview and capture expose Grayscale (Blue channel), Grayscale (Green channel), Grayscale (Red channel), Color (RGB), and Color (estimated RGB). The estimated mode uses the optional fine color pipeline when enabled, or the legacy direct-USB formula `B_wb = B * 1.047`, `R = (G + B_wb) / 2` when fine color is disabled.
-- `Advanced settings...` opens a modeless live corrections dialog: fine color controls (enable/disable, color strength 0..100 default 75, red blend 0..100 default 50, magenta/green tint -30..30, yellow/blue tint -30..30, brightness -40..40, contrast 75..125, direct-USB green/blue stagger alignment), and vertical strip repair (enable/disable, calibrated scanner columns default, manual fixed band X 1..2478/width 1..64, auto isolated 1 px lines, strength 0..100). While the preview is running or after it completes, changes are applied immediately and the preview is rebuilt from the buffered raw lines without rescanning; captures use the settings active when the capture starts. All corrections can be disabled independently; settings save automatically to `HKCU\Software\CanoScan3200F\ScanSettings` with installer defaults in `HKLM\Software\CanoScan3200F\Defaults`, and the TWAIN proxy reads the same settings. Calibrated strip tables are matched to the tested scanner unit.
-- Verify adjustments only in the control panel live preview. Close the panel completely before using ScanGear or another TWAIN application; do not keep the settings dialog open or test ScanGear while the panel is running.
+- The right side of the main window contains a docked Advanced settings panel: fine color controls (enable/disable, color strength 0..100 default 75, red blend 0..100 default 50, magenta/green tint -30..30, yellow/blue tint -30..30, brightness -40..40, contrast 75..125, direct-USB green/blue stagger alignment), and vertical strip repair (enable/disable, calibrated scanner columns default, manual fixed band X 1..2478/width 1..64, auto isolated 1 px lines, strength 0..100). Every numeric adjustment has both a slider and a synchronized numeric input field. While the preview is running or after it completes, changes are applied immediately and the preview is rebuilt from the buffered raw lines without rescanning; captures use the settings active when the capture starts. All corrections can be disabled independently; settings save automatically to `HKCU\Software\CanoScan3200F\ScanSettings` with installer defaults in `HKLM\Software\CanoScan3200F\Defaults`, and the TWAIN proxy reads the same settings. Calibrated strip tables are matched to the tested scanner unit.
+- Verify adjustments only in the control panel live preview. Close the panel completely before using ScanGear or another TWAIN application; do not test ScanGear while the panel is running.
 - The bottom of the control panel window carries a bold warning: close the control panel before scanning with ScanGear or another TWAIN/WIA application.
 - DPI choices: 150 and 300 dpi are exposed and verified. The SANE reference lists 75/150/300/600/1200; 75 dpi is marked non-functional/buggy and excluded, while 600/1200 need additional parameter tables and CCD handling not ported yet.
 
@@ -216,7 +216,7 @@ The included `setup\install-driver.ps1` provides a scripted driver and proxy ins
 ## Repository layout
 
 - `CanoScanControlPanel.cs` / `CanoScanControlPanel.exe` - control panel source and binary.
-- `ScanPipeline.cs` - optional color estimation, strip repair, shared settings storage, and Advanced settings dialog source compiled into the control panel.
+- `ScanPipeline.cs`, `AdvancedSettingsPanel.cs` - optional color estimation, strip repair, shared settings storage, and the docked right-side live settings panel with sliders and numeric fields.
 - `build.ps1` - control panel build script.
 - `native/twain_proxy.c`, `native/twain_proxy.def` - native patched TWAIN proxy data source source files.
 - `native/cisds_proxy.ds` - built 32-bit TWAIN proxy.

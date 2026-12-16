@@ -99,12 +99,11 @@ namespace CanoScanControlPanel
         Label lblProgress;
         Label lblSaved;
         Button btnOpenScans;
-        Button btnAdvanced;
         PictureBox picPreview;
         Label lblPreviewInfo;
         Bitmap previewBitmap;
         long lastProgressPostMs = 0;
-        AdvancedSettingsForm settingsForm;
+        AdvancedSettingsPanel settingsPanel;
         System.Windows.Forms.Timer settingsTimer;
         volatile ScanSettings activeSettings;
         volatile LivePreviewState activePreview;
@@ -119,7 +118,7 @@ namespace CanoScanControlPanel
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(924, 738);
+            ClientSize = new Size(1480, 738);
             Font = new Font("Segoe UI", 9.5f);
             BackColor = SystemColors.Control;
             activeSettings = scanSettings.Clone();
@@ -350,14 +349,6 @@ namespace CanoScanControlPanel
             btnRefresh.Click += delegate { bootFailed = false; if (h == new IntPtr(-1)) EnsureOpen(); UpdateStatus(); };
             scanBox.Controls.Add(btnRefresh);
 
-            btnAdvanced = new Button();
-            btnAdvanced.Text = "Advanced settings...";
-            btnAdvanced.Font = new Font("Segoe UI", 8.5f);
-            btnAdvanced.Location = new Point(272, 250);
-            btnAdvanced.Size = new Size(130, 28);
-            btnAdvanced.Click += delegate { AdvancedSettingsClicked(); };
-            scanBox.Controls.Add(btnAdvanced);
-
             lblSaved = new Label();
             lblSaved.Location = new Point(14, 282);
             lblSaved.Size = new Size(384, 40);
@@ -404,6 +395,12 @@ namespace CanoScanControlPanel
             lblCloseWarning.Text = "IMPORTANT: Close this control panel before scanning with ScanGear or another TWAIN/WIA application. Only one program can use the scanner at a time.";
             Controls.Add(lblCloseWarning);
 
+            settingsPanel = new AdvancedSettingsPanel(scanSettings);
+            settingsPanel.Location = new Point(920, 12);
+            settingsPanel.Size = new Size(548, 720);
+            settingsPanel.SettingsChanged += delegate(ScanSettings s) { AdvancedSettingsChanged(s); };
+            Controls.Add(settingsPanel);
+
             statusTimer = new System.Windows.Forms.Timer();
             statusTimer.Interval = 500;
             statusTimer.Tick += delegate { OnTick(); };
@@ -431,7 +428,7 @@ namespace CanoScanControlPanel
                 }
                 statusTimer.Stop();
                 if (settingsTimer != null) settingsTimer.Stop();
-                try { if (settingsForm != null && !settingsForm.IsDisposed) settingsForm.Close(); } catch { }
+                try { SaveSettingsNow(); } catch { }
                 CloseDevice();
             };
         }
@@ -934,24 +931,6 @@ namespace CanoScanControlPanel
             btnCapture.Enabled = atHome && ScanFeaturesEnabled;
             btnStop.Enabled = scanning && moving;
             btnOpenScans.Enabled = !scanning || moving;
-            btnAdvanced.Enabled = true;
-        }
-
-        void AdvancedSettingsClicked()
-        {
-            if (settingsForm != null && !settingsForm.IsDisposed)
-            {
-                settingsForm.Activate();
-                return;
-            }
-            settingsForm = new AdvancedSettingsForm(scanSettings);
-            settingsForm.SettingsChanged += delegate(ScanSettings s) { AdvancedSettingsChanged(s); };
-            settingsForm.FormClosed += delegate
-            {
-                settingsForm = null;
-                SaveSettingsNow();
-            };
-            settingsForm.Show(this);
         }
 
         void AdvancedSettingsChanged(ScanSettings s)

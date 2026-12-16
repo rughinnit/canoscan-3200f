@@ -40,11 +40,11 @@ The installer offers a `Launch Control Panel` button when finished; otherwise st
 - `Start Live Preview (150 dpi)` streams and paints rows as the carriage moves, then automatically returns the carriage home.
 - `Capture Full A4 Page to BMP` saves 150 or 300 dpi captures to `%USERPROFILE%\Pictures\Scans` and displays the saved image in the preview window, then returns home.
 - The bottom of the control panel window shows a bold red warning: close the control panel before scanning with ScanGear or another TWAIN/WIA application. Only one program can use the scanner at a time.
-- `Advanced settings...` opens a modeless live dialog for optional fine color controls and vertical strip repair. Keep it open while a control panel live preview runs: changes apply immediately to the preview and save automatically. Close the dialog and the control panel before using ScanGear or another TWAIN application. See "Optional fine controls and strip repair" below.
+- The right side of the main control panel contains an always-visible live settings panel for optional fine color controls and vertical strip repair. Each numeric field has a synchronized slider. Changes apply immediately to the preview and save automatically. Close the panel before using ScanGear or another TWAIN application. See "Optional fine controls and strip repair" below.
 
 ## Step 3: Scan from any 32-bit TWAIN application
 
-Close `CanoScanControlPanel.exe` completely before scanning from ScanGear or another TWAIN application, because direct USB access is exclusive. Do not open ScanGear while the control panel (or its Advanced settings dialog) is open, and do not try to tune settings from the control panel while ScanGear is running. Tune and verify settings in the panel's live preview with the TWAIN app closed, then close the panel and use the TWAIN app with the saved settings. If the control panel is still open, the ScanGear popup or blocking warning tells you to close it and retry.
+Close `CanoScanControlPanel.exe` completely before scanning from ScanGear or another TWAIN application, because direct USB access is exclusive. Do not open ScanGear while the control panel is open, and do not try to tune settings from the control panel while ScanGear is running. Tune and verify settings in the panel's live preview with the TWAIN app closed, then close the panel and use the TWAIN app with the saved settings. If the control panel is still open, the ScanGear popup or blocking warning tells you to close it and retry.
 
 1. Start any 32-bit TWAIN scanning application (for example Foxit PDF Editor 12: Home -> From Scanner -> Scan).
 2. Select `CanoScan 3200/3200F` as the scanner and click `Scan`.
@@ -93,7 +93,7 @@ Estimated RGB produces a clean neutral image without red bands, but true red-onl
 
 All corrections in this section are optional and selectable. The defaults enable the improved fine color estimate and calibrated strip repair for this scanner unit; each can be disabled independently.
 
-Open `CanoScan Control Panel`, click `Advanced settings...`, and leave the modeless dialog open while the preview runs or after it completes. Changes apply in real time: the panel reprocesses the buffered raw preview rows and new incoming rows use the new settings immediately, without rescanning. Settings save automatically. Use the panel preview only for tuning; close the dialog and control panel before scanning with ScanGear or another TWAIN application.
+Use the docked right-side Advanced settings panel in `CanoScan Control Panel` while the preview runs or after it completes. Every numeric control has both a slider and a numeric field. Changes apply in real time: the panel reprocesses the buffered raw preview rows and new incoming rows use the new settings immediately, without rescanning. Settings save automatically. Use the panel preview only for tuning; close the control panel before scanning with ScanGear or another TWAIN application.
 
 - `Color estimation` (applies only to `Color (estimated RGB)` in the panel and `Estimated RGB` in the patched TWAIN popup):
   - `Enable fine color controls`: default on. When off, the panel uses `B_wb = B * 1.047`, `R = (G + B_wb) / 2` and the TWAIN proxy uses `B_wb = B * 237 / 256`, `R = (G + B_wb) / 2`.

@@ -393,6 +393,22 @@ static int show_mode_dialog(HWND owner, int* estimate)
     return 0;
 }
 
+static int warn_if_panel_running(HWND owner)
+{
+    while (panel_running()) {
+        int r = MessageBoxW(IsWindow(owner) ? owner : NULL,
+            L"CanoScanControlPanel is currently running.\n\n"
+            L"Close the control panel before scanning with ScanGear or another TWAIN application. "
+            L"Only one program can use the scanner at a time.\n\n"
+            L"Close it now, then click Retry. Click Cancel to abort the scan.",
+            L"CanoScan 3200F - Close Control Panel",
+            MB_RETRYCANCEL | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+        proxy_log("panel running warning result=%d", r);
+        if (r != IDRETRY) return 0;
+    }
+    return 1;
+}
+
 TW_UINT16 TW_CALLINGSTYLE DS_Entry(pTW_IDENTITY pOrigin, TW_UINT32 DG, TW_UINT16 DAT, TW_UINT16 MSG, TW_MEMREF pData)
 {
     if (!g_initialized) init_proxy();
@@ -401,6 +417,10 @@ TW_UINT16 TW_CALLINGSTYLE DS_Entry(pTW_IDENTITY pOrigin, TW_UINT32 DG, TW_UINT16
     if (DG == DG_CONTROL && DAT == DAT_USERINTERFACE && (MSG == MSG_ENABLEDS || MSG == MSG_ENABLEDSUIONLY)) {
         HWND owner = NULL;
         if (pData) owner = (HWND)((pTW_USERINTERFACE)pData)->hParent;
+        if (!warn_if_panel_running(owner)) {
+            proxy_log("mode dialog cancelled: control panel still running");
+            return TWRC_CANCEL;
+        }
         int selected = 1;
         if (!show_mode_dialog(owner, &selected)) {
             proxy_log("mode dialog cancelled");

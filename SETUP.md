@@ -6,7 +6,7 @@ The stack is installed with one executable installer:
 
 It contains the x64 Canon driver package, the local signing certificate, the patched ScanGear TWAIN proxy, firmware 0054, the control panel, documentation, license, and third-party notices.
 
-Because the installer bundles Canon proprietary driver files and firmware, `CanoScan3200F-Setup.exe` is built locally and is not redistributed in the public repository. Before running `installer\build-installer.ps1`, place a legally obtained Canon ScanGear 8.5.1.1 package prepared under `driver/canon-x64-build/` and extract firmware 0054 locally as `firmware-0054.bin` (both paths are ignored by git). Check with Canon whether redistribution of an installer containing their files is permitted before sharing it.
+Because the installer bundles Canon proprietary driver files and firmware, `CanoScan3200F-Setup.exe` is built locally and is not redistributed in the public repository. If you do not already have `CanoScan3200F-Setup.exe`, first follow "New computer setup for a new user" in `README.md`: obtain the original Canon ScanGear CS 8.5.1.1 `SetupSG.exe`, run `setup\prepare-canon-inputs.ps1 -SetupExe "C:\path\to\SetupSG.exe"`, then run `installer\build-installer.ps1`. Check with Canon whether redistribution of an installer containing their files is permitted before sharing it.
 
 ## Requirements
 
@@ -50,9 +50,10 @@ Close `CanoScanControlPanel.exe` before scanning from ScanGear or another TWAIN 
 3. Before ScanGear opens, the patched TWAIN data source shows the `CanoScan 3200F - Color Mode` popup:
    - `Estimated RGB (recommended - removes red-channel bands)` - rebuilds missing red from green and blue.
    - `Raw RGB (untouched Canon output - red-channel fault visible)` - leaves Canon output untouched.
-   - A warning line reminds you to close `CanoScanControlPanel` first; if the panel window is detected, it changes to a running-panel warning.
-4. Click `Continue to ScanGear`; the official ScanGear CS window opens.
-5. Click `Scan` in ScanGear CS to acquire the image and create/import the page in the application.
+   - A warning line reminds you to close `CanoScanControlPanel` first.
+4. If `CanoScanControlPanel` is still running when the scan starts, a blocking warning message box appears first. Close the control panel and click `Retry` to continue, or click `Cancel` to abort the scan.
+5. Click `Continue to ScanGear`; the official ScanGear CS window opens.
+6. Click `Scan` in ScanGear CS to acquire the image and create/import the page in the application.
 
 No special application shortcut or launcher is needed. Every 32-bit TWAIN application that uses the installed `CanoScan 3200/3200F` source goes through the patched `cisds.ds` proxy and shows the color mode popup before ScanGear.
 
@@ -62,8 +63,8 @@ Diagnostics are written to `%TEMP%\canoscan3200f-twain-proxy.log`. The proxy use
 
 If ScanGear opens without the Estimated RGB / Raw RGB popup, or shows `Cannot communicate with scanner`, check these in order:
 
-1. Close `CanoScanControlPanel.exe` in Task Manager or with its window close button. Do not scan while the control panel is open.
-2. Check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (about 144 KB, not Canon's 81,920-byte original) and that `cisds_original.ds` still exists in the same folder.
+1. Close `CanoScanControlPanel.exe` in Task Manager or with its window close button. Do not scan while the control panel is open. If the blocking warning message box appears, close the control panel and click `Retry`.
+2. Check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (145,408 bytes, not Canon's 81,920-byte original) and that `cisds_original.ds` still exists in the same folder.
 3. If `cisds.ds` was restored to the original Canon file by a Windows driver reinstall, run the updated `CanoScan3200F-Setup.exe` as administrator again. The updated driver package embeds the proxy as `CNQSG85\CISDS.DS`, so reinstalling the device from DriverStore no longer removes the patch.
 4. Close and reopen the TWAIN application, then retry the scan.
 

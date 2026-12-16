@@ -34,6 +34,9 @@ if (-not (Test-Path $originalBackup)) { throw "Missing original Canon CISDS.DS b
 # Build the control panel.
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "build.ps1")
 if ($LASTEXITCODE -ne 0) { throw "Control panel build failed." }
+# Build the 32-bit ScanGear launcher.
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "build-scangear.ps1")
+if ($LASTEXITCODE -ne 0) { throw "ScanGear launcher build failed." }
 
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 if (Test-Path $zip) { Remove-Item $zip -Force }
@@ -41,7 +44,7 @@ New-Item -ItemType Directory -Path (Join-Path $stage "panel"), (Join-Path $stage
 
 # Panel payload
 $panelFiles = @(
-    "CanoScanControlPanel.exe", "firmware-0054.bin", "bottom-limit.txt",
+    "CanoScanControlPanel.exe", "ScanGearLauncher.exe", "firmware-0054.bin", "bottom-limit.txt",
     "README.md", "SETUP.md", "DISCLAIMER.md", "LICENSE", "THIRD_PARTY_NOTICES.md"
 )
 foreach ($f in $panelFiles) {

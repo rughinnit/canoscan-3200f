@@ -128,6 +128,10 @@ namespace CanoScanControlPanel
         bool warmingUp = false;
         bool lampWarmed = false;
         volatile bool cancelWarmupRequested = false;
+        Button btnScanGear;
+        bool scanGearActive = false;
+        Process scanGearProcess;
+        string scanGearResultFile;
 
         public MainForm()
         {
@@ -365,6 +369,14 @@ namespace CanoScanControlPanel
             btnRefresh.Size = new Size(120, 28);
             btnRefresh.Click += delegate { bootFailed = false; if (h == new IntPtr(-1)) EnsureOpen(); UpdateStatus(); };
             scanBox.Controls.Add(btnRefresh);
+
+            btnScanGear = new Button();
+            btnScanGear.Text = "Open ScanGear";
+            btnScanGear.Font = new Font("Segoe UI", 8.5f);
+            btnScanGear.Location = new Point(272, 250);
+            btnScanGear.Size = new Size(130, 28);
+            btnScanGear.Click += delegate { OpenScanGearClicked(); };
+            scanBox.Controls.Add(btnScanGear);
 
             lblSaved = new Label();
             lblSaved.Location = new Point(14, 282);
@@ -718,8 +730,16 @@ namespace CanoScanControlPanel
                         lblConn.ForeColor = Color.DarkGreen;
                         lblProgress.Text = "Device connected; preparing lamp warm-up...";
                         PostWarmupLog("Device ready on Usbscan" + port + "; starting cold-start lamp warm-up");
-                        SetEnabledState();
-                        StartWarmup();
+                        if (!lampWarmed)
+                        {
+                            SetEnabledState();
+                            StartWarmup();
+                        }
+                        else
+                        {
+                            SetEnabledState();
+                            UpdateStatus();
+                        }
                         return;
                     }
                     CloseDevice();
@@ -842,7 +862,7 @@ namespace CanoScanControlPanel
 
         void StartWarmup()
         {
-            if (warmingUp || scanning || moving) return;
+            if (warmingUp || scanning || moving || scanGearActive) return;
             if (h == new IntPtr(-1) || !deviceReady)
             {
                 lblWarmupState.Text = "Lamp: scanner not connected";
@@ -1172,7 +1192,7 @@ namespace CanoScanControlPanel
 
         void SetEnabledState()
         {
-            bool ok = deviceReady && h != new IntPtr(-1) && !moving && !warmingUp;
+            bool ok = deviceReady && h != new IntPtr(-1) && !moving && !warmingUp && !scanGearActive;
             btnUp.Enabled = ok && positionTrusted && lastKnownPos > SoftMinLines;
             btnDown.Enabled = ok && positionTrusted && lastKnownPos < bottomLimit;
             btnHome.Enabled = ok && !lastHomeSensorAtHome;
@@ -1182,7 +1202,7 @@ namespace CanoScanControlPanel
             btnSetLimit.Enabled = ok && positionTrusted && lastKnownPos > SoftMinLines;
             nudStep.Enabled = ok && positionTrusted;
             nudGo.Enabled = ok && positionTrusted;
-            btnRefresh.Enabled = !moving && !scanning && !warmingUp;
+            btnRefresh.Enabled = !moving && !scanning && !warmingUp && !scanGearActive;
             bool atHome = ok && positionTrusted && lastHomeSensorAtHome && lastKnownPos == 0;
             bool canScan = atHome && ScanFeaturesEnabled && lampWarmed;
             cboPreviewMode.Enabled = canScan;
@@ -1191,9 +1211,132 @@ namespace CanoScanControlPanel
             btnPreview.Enabled = canScan;
             btnCapture.Enabled = canScan;
             btnStop.Enabled = scanning && moving;
-            btnOpenScans.Enabled = !scanning || moving;
-            if (btnWarmup != null) btnWarmup.Enabled = deviceReady && h != new IntPtr(-1) && !moving && !scanning && !warmingUp;
-            if (nudWarmupSeconds != null) nudWarmupSeconds.Enabled = !moving && !scanning && !warmingUp;
+            btnOpenScans.Enabled = !scanGearActive && (!scanning || moving);
+            if (btnWarmup != null) btnWarmup.Enabled = deviceReady && h != new IntPtr(-1) && !moving && !scanning && !warmingUp && !scanGearActive;
+            if (nudWarmupSeconds != null) nudWarmupSeconds.Enabled = !moving && !scanning && !warmingUp && !scanGearActive;
+            if (btnScanGear != null) btnScanGear.Enabled = deviceReady && h != new IntPtr(-1) && !moving && !scanning && !warmingUp && !scanGearActive && lampWarmed;
+        }
+
+        void ScanGearClosed()
+        {
+            if (!scanGearActive) return;
+            scanGearActive = false;
+            int exitCode = 0;
+            try
+            {
+                if (scanGearProcess != null)
+                {
+                    if (!scanGearProcess.HasExited) scanGearProcess.WaitForExit(1000);
+                    exitCode = scanGearProcess.ExitCode;
+                    scanGearProcess.Dispose();
+                    scanGearProcess = null;
+                }
+            }
+            catch { }
+            Text = "CanoScan 3200F Control Panel";
+            WindowState = FormWindowState.Normal;
+            string lastSaved = null;
+            int savedCount = 0;
+            try
+            {
+                if (!string.IsNullOrEmpty(scanGearResultFile) && File.Exists(scanGearResultFile))
+                {
+                    foreach (string line in File.ReadAllLines(scanGearResultFile))
+                    {
+                        string s = line.Trim();
+                        if (s.Length > 0 && File.Exists(s))
+                        {
+                            lastSaved = s;
+                            savedCount++;
+                        }
+                    }
+                }
+            }
+            catch { }
+            if (lastSaved != null)
+            {
+                lblSaved.Text = "ScanGear saved " + savedCount + " image(s): " + lastSaved;
+                try
+                {
+                    if (previewBitmap != null) { previewBitmap.Dispose(); previewBitmap = null; }
+                    previewBitmap = new Bitmap(lastSaved);
+                    picPreview.Image = previewBitmap;
+                    picPreview.Invalidate();
+                    lblPreviewInfo.Text = "ScanGear image: " + Path.GetFileName(lastSaved);
+                }
+                catch { }
+            }
+            else
+            {
+                lblSaved.Text = exitCode == 0 ? "ScanGear closed. No image saved." : "ScanGear launcher exited with code " + exitCode + ". See %TEMP%\\canoscan-scangear.log";
+            }
+            lampWarmed = true;
+            statusTimer.Start();
+            EnsureOpen();
+            SetEnabledState();
+            UpdateStatus();
+            if (savedCount > 0) lblProgress.Text = "ScanGear saved " + savedCount + " image(s) to Pictures\\Scans.";
+            else if (exitCode != 0) lblProgress.Text = "ScanGear failed (exit " + exitCode + "). See %TEMP%\\canoscan-scangear.log";
+            else lblProgress.Text = "ScanGear closed. No image saved.";
+        }
+
+        void OpenScanGearClicked()
+        {
+            if (scanGearActive || moving || scanning || warmingUp) return;
+            if (!deviceReady || h == new IntPtr(-1))
+            {
+                lblState.Text = "State: scanner not connected";
+                return;
+            }
+            string launcher = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ScanGearLauncher.exe");
+            if (!File.Exists(launcher))
+            {
+                MessageBox.Show(this, "ScanGearLauncher.exe was not found next to the control panel:\n\n" + launcher, "Open ScanGear", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            if (settingsTimer != null)
+            {
+                settingsTimer.Stop();
+                SaveSettingsNow();
+            }
+            activePreview = null;
+            CloseDevice();
+            scanGearActive = true;
+            statusTimer.Stop();
+            scanGearResultFile = Path.Combine(Path.GetTempPath(), "canoscan-scangear-result.txt");
+            try { if (File.Exists(scanGearResultFile)) File.Delete(scanGearResultFile); } catch { }
+            Text = "CanoScan 3200F Control Panel - ScanGear active";
+            SetEnabledState();
+            lblSaved.Text = "Opening ScanGear...";
+            lblProgress.Text = "ScanGear active; images will be saved to Pictures\\Scans.";
+            lblState.Text = "State: ScanGear running (panel USB released)";
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = launcher;
+                psi.WorkingDirectory = Path.GetDirectoryName(launcher);
+                psi.UseShellExecute = false;
+                Process p = new Process();
+                p.StartInfo = psi;
+                p.EnableRaisingEvents = true;
+                p.Exited += delegate
+                {
+                    try { BeginInvoke((Action)delegate { ScanGearClosed(); }); } catch { }
+                };
+                scanGearProcess = p;
+                p.Start();
+                WindowState = FormWindowState.Minimized;
+            }
+            catch (Exception ex)
+            {
+                scanGearActive = false;
+                Text = "CanoScan 3200F Control Panel";
+                statusTimer.Start();
+                lampWarmed = true;
+                EnsureOpen();
+                SetEnabledState();
+                MessageBox.Show(this, "Could not start ScanGear: " + ex.Message, "Open ScanGear", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         void AdvancedSettingsChanged(ScanSettings s)
@@ -1425,7 +1568,7 @@ namespace CanoScanControlPanel
 
         void OnTick()
         {
-            if (moving || scanning || warmingUp) return;
+            if (moving || scanning || warmingUp || scanGearActive) return;
             if (h == new IntPtr(-1))
             {
                 EnsureOpen();
@@ -1665,6 +1808,7 @@ namespace CanoScanControlPanel
         void StartPreviewClicked()
         {
             if (!ScanFeaturesEnabled) { lblState.Text = "State: preview disabled"; return; }
+            if (scanGearActive) { lblState.Text = "State: ScanGear is running"; return; }
             if (warmingUp) { lblState.Text = "State: lamp warm-up in progress..."; return; }
             if (!lampWarmed) { lblState.Text = "State: warm up lamp before preview"; return; }
             if (moving || scanning || !deviceReady) return;
@@ -1700,6 +1844,7 @@ namespace CanoScanControlPanel
         void StartCaptureClicked()
         {
             if (!ScanFeaturesEnabled) { lblState.Text = "State: capture disabled"; return; }
+            if (scanGearActive) { lblState.Text = "State: ScanGear is running"; return; }
             if (warmingUp) { lblState.Text = "State: lamp warm-up in progress..."; return; }
             if (!lampWarmed) { lblState.Text = "State: warm up lamp before capture"; return; }
             if (moving || scanning || !deviceReady) return;
@@ -1765,6 +1910,7 @@ namespace CanoScanControlPanel
         void StartScanJob(ScanJob job)
         {
             if (!ScanFeaturesEnabled) { lblState.Text = "State: scan disabled"; return; }
+            if (scanGearActive) { lblState.Text = "State: ScanGear is running"; return; }
             if (warmingUp || !lampWarmed) { lblState.Text = "State: lamp warm-up required before scanning"; return; }
             scanning = true;
             moving = true;

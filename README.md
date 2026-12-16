@@ -5,7 +5,7 @@ Native Windows 11 x64 stack for the Canon CanoScan 3200F scanner:
 - x64 Canon CNQ3200 USB/STI driver package (built from Canon ScanGear 8.5.1.1, locally signed) with the patched TWAIN proxy embedded as `CNQSG85\CISDS.DS` so Windows driver reinstalls keep it.
 - Patched ScanGear TWAIN data source (`cisds.ds` proxy) that works system-wide for 32-bit TWAIN applications.
 - Color mode popup before ScanGear: Estimated RGB or Raw RGB, optional fine color and strip-repair checkboxes, and a warning to close the control panel before scanning.
-- Control panel with carriage movement, sensor home, 150 dpi live preview, 150/300 dpi A4 capture, auto-home, channel selection, automatic cold-start lamp warm-up with a detailed timestamped log, a docked right-side Advanced settings panel with synchronized sliders and numeric fields whose changes apply live to the preview and save automatically, and an on-window warning to close it before scanning in ScanGear.
+- Control panel with carriage movement, sensor home, 150 dpi live preview, 150/300 dpi A4 capture, auto-home, channel selection, automatic cold-start lamp warm-up with a detailed timestamped log, an `Open ScanGear` button that launches the native ScanGear TWAIN UI and saves scanned pages to `Pictures\Scans`, a docked right-side Advanced settings panel with synchronized sliders and numeric fields whose changes apply live to the preview and save automatically, and an on-window warning to close it before scanning in ScanGear.
 - Locally built single executable installer `CanoScan3200F-Setup.exe` combining driver, patched TWAIN proxy, firmware 0054, control panel, documentation, and license from local Canon inputs; the installer binary is not redistributed in this repository.
 
 ## New computer setup for a new user
@@ -83,7 +83,16 @@ Launch `CanoScan Control Panel` from the desktop or Start Menu and check:
 - Close the control panel completely before moving to Step 6.
 - The bottom of the panel shows a red warning: close the control panel before scanning with ScanGear or another TWAIN application.
 
-### Step 6: Scan from a 32-bit TWAIN application
+### Step 6: Scan using the panel's Open ScanGear button or a 32-bit TWAIN application
+
+The control panel includes an `Open ScanGear` button, so a separate TWAIN application such as Foxit is not required.
+
+1. Wait until the panel shows `Lamp: warm (...)` and the `Open ScanGear` button is enabled.
+2. Click `Open ScanGear`. The panel releases its USB handle, minimizes itself, starts the bundled 32-bit `ScanGearLauncher.exe`, and opens the native ScanGear CS UI through the patched TWAIN stack.
+3. In the ScanGear popup choose `Estimated RGB` or `Raw RGB`; saved fine color and strip-repair settings apply automatically. Use ScanGear CS to preview/scan pages. Each completed page is saved as `scangear-YYYYMMDD-HHMMSS.bmp` in `%USERPROFILE%\Pictures\Scans`.
+4. Close ScanGear when finished. The panel restores itself and shows the last saved ScanGear image. The panel stays disabled while ScanGear is running and reopens the scanner automatically afterward.
+
+You can still scan from a separate 32-bit TWAIN application instead of using the button. In that case:
 
 1. Make sure `CanoScanControlPanel.exe` is closed completely. Never scan with ScanGear while the control panel is open; only one program can use the scanner at a time.
 2. Open a 32-bit TWAIN application and start a scan from the installed `CanoScan 3200/3200F` source.
@@ -229,8 +238,9 @@ The included `setup\install-driver.ps1` provides a scripted driver and proxy ins
 ## Repository layout
 
 - `CanoScanControlPanel.cs` / `CanoScanControlPanel.exe` - control panel source and binary.
+- `ScanGearLauncher.cs` / `ScanGearLauncher.exe` - 32-bit TWAIN launcher used by the panel's `Open ScanGear` button to show ScanGear CS and save acquired pages to `Pictures\Scans`.
 - `ScanPipeline.cs`, `AdvancedSettingsPanel.cs` - optional color estimation, strip repair, shared settings storage, and the docked right-side live settings panel with sliders and numeric fields.
-- `build.ps1` - control panel build script.
+- `build.ps1`, `build-scangear.ps1` - control panel and 32-bit ScanGear launcher build scripts.
 - `native/twain_proxy.c`, `native/twain_proxy.def` - native patched TWAIN proxy data source source files.
 - `native/cisds_proxy.ds` - built 32-bit TWAIN proxy.
 - `native/build-native.ps1` - native proxy build script.

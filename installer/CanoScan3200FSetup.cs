@@ -20,7 +20,7 @@ namespace CanoScan3200FSetup
     static class InstallerEngine
     {
         public const string ProductName = "CanoScan 3200F";
-        public const string Version = "1.0.9";
+        public const string Version = "1.0.10";
         static readonly string LogPath = Path.Combine(Path.GetTempPath(), "CanoScan3200F-install.log");
         public static Action<string> Status;
 
@@ -345,7 +345,7 @@ namespace CanoScan3200FSetup
             Controls.Add(title);
 
             Label desc = new Label();
-            desc.Text = "Installs the x64 CNQ3200 driver with the patched cisds.ds embedded so Windows reinstalls keep it, the color-mode and strip-repair options, firmware 0054, and the control panel. Close the control panel before scanning with ScanGear.";
+            desc.Text = "Installs the x64 CNQ3200 driver with the patched cisds.ds embedded so Windows reinstalls keep it, the color-mode and strip-repair options, an Open ScanGear launcher, firmware 0054, and the control panel. Close the control panel before scanning with ScanGear.";
             desc.Location = new Point(14, 42);
             desc.Size = new Size(592, 56);
             Controls.Add(desc);

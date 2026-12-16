@@ -1308,7 +1308,7 @@ namespace CanoScanControlPanel
             Text = "CanoScan 3200F Control Panel - ScanGear active";
             SetEnabledState();
             lblSaved.Text = "Opening ScanGear...";
-            lblProgress.Text = "ScanGear active; images will be saved to Pictures\\Scans.";
+            lblProgress.Text = "ScanGear active; choose a save folder when a scan completes.";
             lblState.Text = "State: ScanGear running (panel USB released)";
             try
             {

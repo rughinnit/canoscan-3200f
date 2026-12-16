@@ -8,6 +8,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace CanoScanScanGearLauncher
 {
@@ -137,6 +139,69 @@ namespace CanoScanScanGearLauncher
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool SetDllDirectoryW(string path);
         [DllImport("ole32.dll")] static extern int CoInitializeEx(IntPtr reserved, uint flags);
         [DllImport("ole32.dll")] static extern void CoUninitialize();
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+
+        class OwnerWindow : IWin32Window
+        {
+            public IntPtr Handle { get; private set; }
+            public OwnerWindow(IntPtr h) { Handle = h; }
+        }
+
+        static string ReadSavedFolder()
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\CanoScan3200F", false))
+                {
+                    if (k != null)
+                    {
+                        string v = k.GetValue("ScanGearSaveFolder", null) as string;
+                        if (!string.IsNullOrEmpty(v) && Directory.Exists(v)) return v;
+                    }
+                }
+            }
+            catch { }
+            string def = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Scans");
+            try { Directory.CreateDirectory(def); } catch { }
+            return def;
+        }
+
+        static void SaveFolder(string folder)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.CreateSubKey(@"Software\CanoScan3200F"))
+                {
+                    if (k != null) k.SetValue("ScanGearSaveFolder", folder, RegistryValueKind.String);
+                }
+            }
+            catch { }
+        }
+
+        static string ChooseSaveFolder()
+        {
+            string initial = ReadSavedFolder();
+            try
+            {
+                using (FolderBrowserDialog dlg = new FolderBrowserDialog())
+                {
+                    dlg.Description = "Choose folder where the ScanGear scan will be saved";
+                    dlg.ShowNewFolderButton = true;
+                    dlg.SelectedPath = initial;
+                    IntPtr fg = GetForegroundWindow();
+                    DialogResult r = (fg != IntPtr.Zero) ? dlg.ShowDialog(new OwnerWindow(fg)) : dlg.ShowDialog();
+                    if (r == DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath))
+                    {
+                        SaveFolder(dlg.SelectedPath);
+                        Log("Save folder selected: " + dlg.SelectedPath);
+                        return dlg.SelectedPath;
+                    }
+                    Log("Folder picker cancelled; using " + initial);
+                }
+            }
+            catch (Exception ex) { Log("Folder picker error: " + ex.Message); }
+            return initial;
+        }
 
         static string logPath;
         static string resultPath;
@@ -243,9 +308,9 @@ namespace CanoScanScanGearLauncher
             finally { GlobalUnlock(hDib); }
         }
 
-        static string NextOutputPath()
+        static string NextOutputPath(string dir)
         {
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Scans");
+            if (string.IsNullOrEmpty(dir)) dir = ReadSavedFolder();
             Directory.CreateDirectory(dir);
             string baseName = "scangear-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
             string path = Path.Combine(dir, baseName + ".bmp");
@@ -270,6 +335,7 @@ namespace CanoScanScanGearLauncher
         [STAThread]
         static int Main(string[] args)
         {
+            try { Application.EnableVisualStyles(); } catch { }
             string temp = Path.GetTempPath();
             logPath = Path.Combine(temp, "canoscan-scangear.log");
             resultPath = Path.Combine(temp, "canoscan-scangear-result.txt");
@@ -376,9 +442,13 @@ namespace CanoScanScanGearLauncher
                             IntPtr hDib = IntPtr.Zero;
                             ushort trc = DSM_Entry((IntPtr)app, (IntPtr)source, DG_IMAGE, DAT_IMAGENATIVEXFER, MSG_GET, (IntPtr)(&hDib));
                             Log("NATIVEXFER rc=" + trc + " handle=0x" + hDib.ToInt64().ToString("X"));
+                            TW_PENDINGXFERS pending = new TW_PENDINGXFERS();
+                            ushort prc = DSM_Entry((IntPtr)app, (IntPtr)source, DG_IMAGE, DAT_PENDINGXFERS, MSG_ENDXFER, (IntPtr)(&pending));
+                            Log("ENDXFER rc=" + prc + " count=" + pending.Count + " eoj=" + pending.EOJ);
                             if ((trc == TWRC_SUCCESS || trc == TWRC_XFERDONE) && hDib != IntPtr.Zero)
                             {
-                                string outPath = NextOutputPath();
+                                string folder = ChooseSaveFolder();
+                                string outPath = NextOutputPath(folder);
                                 if (SaveDibToBmp(hDib, outPath))
                                 {
                                     savedCount++;
@@ -386,9 +456,6 @@ namespace CanoScanScanGearLauncher
                                 }
                                 GlobalFree(hDib);
                             }
-                            TW_PENDINGXFERS pending = new TW_PENDINGXFERS();
-                            ushort prc = DSM_Entry((IntPtr)app, (IntPtr)source, DG_IMAGE, DAT_PENDINGXFERS, MSG_ENDXFER, (IntPtr)(&pending));
-                            Log("ENDXFER rc=" + prc + " count=" + pending.Count + " eoj=" + pending.EOJ);
                         }
                         else if (ev.TWMessage == MSG_CLOSEDSREQ)
                         {

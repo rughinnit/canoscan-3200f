@@ -13,7 +13,7 @@ if (-not (Test-Path $vcvars)) {
 
 Push-Location $PSScriptRoot
 try {
-    $cmd = "call `"$vcvars`" >nul && cl /nologo /LD /TC /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS twain_proxy.c /link /DEF:twain_proxy.def /OUT:cisds_proxy.ds user32.lib gdi32.lib"
+    $cmd = "call `"$vcvars`" >nul && cl /nologo /LD /TC /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS twain_proxy.c /link /DEF:twain_proxy.def /OUT:cisds_proxy.ds user32.lib gdi32.lib advapi32.lib"
     cmd /c $cmd
     if ($LASTEXITCODE -ne 0) { throw "Native proxy build failed with exit code $LASTEXITCODE" }
     Write-Output ("Built " + (Join-Path $PSScriptRoot "cisds_proxy.ds"))

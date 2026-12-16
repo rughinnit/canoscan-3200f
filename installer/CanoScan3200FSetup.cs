@@ -10,6 +10,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace CanoScan3200FSetup
 {
@@ -77,6 +78,31 @@ namespace CanoScan3200FSetup
                     Log("Certificate stored in LocalMachine\\" + sn);
                 }
             }
+        }
+
+        static void WriteMachineDefaults()
+        {
+            using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (RegistryKey key = baseKey.CreateSubKey(@"Software\CanoScan3200F\Defaults"))
+            {
+                if (key == null) throw new Exception("Could not create machine defaults registry key.");
+                key.SetValue("SchemaVersion", 1, RegistryValueKind.DWord);
+                key.SetValue("DefaultColorMode", 1, RegistryValueKind.DWord);
+                key.SetValue("ColorFineEnabled", 1, RegistryValueKind.DWord);
+                key.SetValue("ColorStrength", 75, RegistryValueKind.DWord);
+                key.SetValue("RedBlend", 50, RegistryValueKind.DWord);
+                key.SetValue("TintMG", 0, RegistryValueKind.DWord);
+                key.SetValue("TintBY", 0, RegistryValueKind.DWord);
+                key.SetValue("Brightness", 0, RegistryValueKind.DWord);
+                key.SetValue("Contrast", 100, RegistryValueKind.DWord);
+                key.SetValue("StaggerAlign", 1, RegistryValueKind.DWord);
+                key.SetValue("StripRepairEnabled", 1, RegistryValueKind.DWord);
+                key.SetValue("StripMode", 0, RegistryValueKind.DWord);
+                key.SetValue("StripX", 426, RegistryValueKind.DWord);
+                key.SetValue("StripWidth", 3, RegistryValueKind.DWord);
+                key.SetValue("StripStrength", 100, RegistryValueKind.DWord);
+            }
+            Log("Wrote machine scan defaults to HKLM\\Software\\CanoScan3200F\\Defaults");
         }
 
         static void RemoveOldDriverPackages()
@@ -204,6 +230,9 @@ namespace CanoScan3200FSetup
                 Log("Trusting local test signing certificate");
                 TrustCertificate(cerPath);
 
+                Log("Writing machine scan defaults");
+                WriteMachineDefaults();
+
                 Log("Removing previous CNQ3200 driver packages");
                 RemoveOldDriverPackages();
 
@@ -311,7 +340,7 @@ namespace CanoScan3200FSetup
             Controls.Add(title);
 
             Label desc = new Label();
-            desc.Text = "This installer installs the x64 Canon CNQ3200 driver package with the patched cisds.ds embedded so Windows reinstalls keep it, the Estimated RGB / Raw RGB prompt before ScanGear, firmware 0054, and the control panel. Close the control panel before scanning with ScanGear.";
+            desc.Text = "Installs the x64 CNQ3200 driver with the patched cisds.ds embedded so Windows reinstalls keep it, the color-mode and strip-repair options, firmware 0054, and the control panel. Close the control panel before scanning with ScanGear.";
             desc.Location = new Point(14, 42);
             desc.Size = new Size(592, 56);
             Controls.Add(desc);

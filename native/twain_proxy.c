@@ -78,12 +78,32 @@ typedef struct TW_USERINTERFACE_TAG {
 
 typedef TW_UINT16 (TW_CALLINGSTYLE *REAL_DS_ENTRY)(pTW_IDENTITY, TW_UINT32, TW_UINT16, TW_UINT16, TW_MEMREF);
 
+typedef struct {
+    int DefaultColorMode;
+    int ColorFineEnabled;
+    int ColorStrength;
+    int RedBlend;
+    int TintMG;
+    int TintBY;
+    int Brightness;
+    int Contrast;
+    int StaggerAlign;
+    int StripRepairEnabled;
+    int StripMode;
+    int StripX;
+    int StripWidth;
+    int StripStrength;
+} ScanSettings;
+
 static HINSTANCE g_self = NULL;
 static HMODULE g_real_module = NULL;
 static REAL_DS_ENTRY g_real_entry = NULL;
 static int g_initialized = 0;
 static int g_estimate_red = 1;
 static int g_dialog_choice = 1;
+static int g_dialog_color_fine = 1;
+static int g_dialog_strip_repair = 1;
+static ScanSettings g_settings;
 static char g_proxy_dir[MAX_PATH] = { 0 };
 static wchar_t g_proxy_dir_w[MAX_PATH] = { 0 };
 static char g_log_path[MAX_PATH] = { 0 };
@@ -217,18 +237,238 @@ static void init_proxy(void)
     proxy_log("init: patches wow64=%d sti_lock=%d", w, l);
 }
 
-static int transform_pixel3(BYTE* p)
+static void settings_defaults(ScanSettings* s)
 {
-    int b = p[0];
-    int g = p[1];
-    int bw = (b * 237) >> 8;
-    int r = (g + bw) >> 1;
-    p[0] = (BYTE)bw;
-    p[2] = (BYTE)r;
+    s->DefaultColorMode = 1;
+    s->ColorFineEnabled = 1;
+    s->ColorStrength = 75;
+    s->RedBlend = 50;
+    s->TintMG = 0;
+    s->TintBY = 0;
+    s->Brightness = 0;
+    s->Contrast = 100;
+    s->StaggerAlign = 1;
+    s->StripRepairEnabled = 1;
+    s->StripMode = 0;
+    s->StripX = 426;
+    s->StripWidth = 3;
+    s->StripStrength = 100;
+}
+
+static int reg_read_setting(HKEY root, const wchar_t* subkey, const wchar_t* name, int* out)
+{
+    HKEY k;
+    if (RegOpenKeyExW(root, subkey, 0, KEY_READ | KEY_WOW64_64KEY, &k) != ERROR_SUCCESS) return 0;
+    DWORD type = 0, size = sizeof(DWORD), v = 0;
+    int ok = (RegQueryValueExW(k, name, NULL, &type, (BYTE*)&v, &size) == ERROR_SUCCESS &&
+              type == REG_DWORD && size == sizeof(DWORD));
+    RegCloseKey(k);
+    if (!ok) return 0;
+    *out = (int)v;
     return 1;
 }
 
-static int transform_dib(BYTE* p)
+static int setting_get(const wchar_t* name, int def, int lo, int hi)
+{
+    int v = def;
+    if (!reg_read_setting(HKEY_CURRENT_USER, L"Software\\CanoScan3200F\\ScanSettings", name, &v)) {
+        if (!reg_read_setting(HKEY_LOCAL_MACHINE, L"Software\\CanoScan3200F\\Defaults", name, &v)) v = def;
+    }
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    return v;
+}
+
+static void load_scan_settings(ScanSettings* s)
+{
+    settings_defaults(s);
+    s->DefaultColorMode = setting_get(L"DefaultColorMode", s->DefaultColorMode, 0, 1);
+    s->ColorFineEnabled = setting_get(L"ColorFineEnabled", s->ColorFineEnabled, 0, 1);
+    s->ColorStrength = setting_get(L"ColorStrength", s->ColorStrength, 0, 100);
+    s->RedBlend = setting_get(L"RedBlend", s->RedBlend, 0, 100);
+    s->TintMG = setting_get(L"TintMG", s->TintMG, -30, 30);
+    s->TintBY = setting_get(L"TintBY", s->TintBY, -30, 30);
+    s->Brightness = setting_get(L"Brightness", s->Brightness, -40, 40);
+    s->Contrast = setting_get(L"Contrast", s->Contrast, 75, 125);
+    s->StaggerAlign = setting_get(L"StaggerAlign", s->StaggerAlign, 0, 1);
+    s->StripRepairEnabled = setting_get(L"StripRepairEnabled", s->StripRepairEnabled, 0, 1);
+    s->StripMode = setting_get(L"StripMode", s->StripMode, 0, 2);
+    s->StripX = setting_get(L"StripX", s->StripX, 1, 2478);
+    s->StripWidth = setting_get(L"StripWidth", s->StripWidth, 1, 64);
+    s->StripStrength = setting_get(L"StripStrength", s->StripStrength, 0, 100);
+}
+
+static int save_setting_dword(const wchar_t* name, int value)
+{
+    HKEY k;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\CanoScan3200F\\ScanSettings", 0, NULL, 0,
+            KEY_SET_VALUE | KEY_WOW64_64KEY, NULL, &k, NULL) != ERROR_SUCCESS) return 0;
+    DWORD v = (DWORD)value;
+    LONG rc = RegSetValueExW(k, name, 0, REG_DWORD, (const BYTE*)&v, sizeof(v));
+    RegCloseKey(k);
+    return rc == ERROR_SUCCESS;
+}
+
+static void save_proxy_dialog_settings(const ScanSettings* s)
+{
+    save_setting_dword(L"ColorFineEnabled", s->ColorFineEnabled ? 1 : 0);
+    save_setting_dword(L"StripRepairEnabled", s->StripRepairEnabled ? 1 : 0);
+}
+
+static int clamp255(int v)
+{
+    if (v < 0) return 0;
+    if (v > 255) return 255;
+    return v;
+}
+
+static int interp_table(const int* pts, int nPairs, int g)
+{
+    if (g <= pts[0]) return pts[1];
+    for (int i = 1; i < nPairs; i++) {
+        int x0 = pts[(i - 1) * 2], y0 = pts[(i - 1) * 2 + 1];
+        int x1 = pts[i * 2], y1 = pts[i * 2 + 1];
+        if (g <= x1) {
+            if (x1 == x0) return y1;
+            return y0 + ((y1 - y0) * (g - x0)) / (x1 - x0);
+        }
+    }
+    return pts[(nPairs - 1) * 2 + 1];
+}
+
+static const int NativeHPoints[] = {
+    0,52, 20,52, 44,60, 57,70, 71,82, 87,95, 103,111, 119,128, 135,145,
+    152,161, 168,179, 184,198, 203,218, 216,232, 230,244, 243,254, 255,255
+};
+static const int NativeBlueSpans[] = { 28,31, 81,83, 86,86, 88,89, 302,302, 380,381 };
+static const int NativeGreenSpans[] = { 38,39, 80,86 };
+
+static void repair_interp_channel(BYTE* row, int w, int ch, const int* spans, int nPairs, int refW, int strength)
+{
+    if (strength <= 0) return;
+    for (int i = 0; i < nPairs; i++) {
+        int x0 = spans[i * 2], x1 = spans[i * 2 + 1];
+        if (refW != w) {
+            x0 = x0 * w / refW;
+            x1 = x1 * w / refW;
+        }
+        if (x0 < 1) x0 = 1;
+        if (x1 > w - 2) x1 = w - 2;
+        if (x1 < x0) continue;
+        int left = row[(x0 - 1) * 3 + ch];
+        int right = row[(x1 + 1) * 3 + ch];
+        int n = x1 - x0 + 2;
+        for (int x = x0; x <= x1; x++) {
+            int t = x - x0 + 1;
+            int interp = (left * (n - 1 - t) + right * t) / (n - 1);
+            int idx = x * 3 + ch;
+            int orig = row[idx];
+            row[idx] = (BYTE)clamp255((orig * (100 - strength) + interp * strength + 50) / 100);
+        }
+    }
+}
+
+static void repair_manual_channel(BYTE* row, int w, int ch, int strength, const ScanSettings* s)
+{
+    if (strength <= 0) return;
+    int x0 = (s->StripX * w + 1240) / 2480;
+    int width = (s->StripWidth * w + 1240) / 2480;
+    if (width < 1) width = 1;
+    if (x0 < 1) x0 = 1;
+    if (x0 + width > w - 1) {
+        width = w - 1 - x0;
+        if (width < 1) return;
+    }
+    int x1 = x0 + width - 1;
+    int left = row[(x0 - 1) * 3 + ch];
+    int right = row[(x1 + 1) * 3 + ch];
+    int n = x1 - x0 + 2;
+    for (int x = x0; x <= x1; x++) {
+        int t = x - x0 + 1;
+        int interp = (left * (n - 1 - t) + right * t) / (n - 1);
+        int idx = x * 3 + ch;
+        int orig = row[idx];
+        row[idx] = (BYTE)clamp255((orig * (100 - strength) + interp * strength + 50) / 100);
+    }
+}
+
+static void repair_auto_channel(BYTE* row, int w, int ch, int strength)
+{
+    if (strength <= 0 || w < 3) return;
+    BYTE* orig = (BYTE*)malloc((size_t)w);
+    if (!orig) return;
+    for (int x = 0; x < w; x++) orig[x] = row[x * 3 + ch];
+    for (int x = 1; x < w - 1; x++) {
+        int l = orig[x - 1], c = orig[x], r = orig[x + 1];
+        int dl = c - l; if (dl < 0) dl = -dl;
+        int dr = c - r; if (dr < 0) dr = -dr;
+        int d0 = l - r; if (d0 < 0) d0 = -d0;
+        if (dl > 24 && dr > 24 && d0 <= 12) {
+            int interp = (l + r) / 2;
+            row[x * 3 + ch] = (BYTE)clamp255((c * (100 - strength) + interp * strength + 50) / 100);
+        }
+    }
+    free(orig);
+}
+
+static void repair_row_native(BYTE* row, int w, const ScanSettings* s)
+{
+    if (!s->StripRepairEnabled || w < 3) return;
+    if (s->StripMode == 1) {
+        repair_manual_channel(row, w, 0, s->StripStrength, s);
+        repair_manual_channel(row, w, 1, s->StripStrength, s);
+        return;
+    }
+    if (s->StripMode == 2) {
+        repair_auto_channel(row, w, 0, s->StripStrength);
+        repair_auto_channel(row, w, 1, s->StripStrength);
+        return;
+    }
+    repair_interp_channel(row, w, 0, NativeBlueSpans, 6, 1273, s->StripStrength);
+    repair_interp_channel(row, w, 1, NativeGreenSpans, 2, 1273, s->StripStrength);
+}
+
+static int apply_contrast_brightness(int c, const ScanSettings* s)
+{
+    int v = ((c - 128) * s->Contrast) / 100 + 128 + s->Brightness;
+    return clamp255(v);
+}
+
+static int transform_pixel3(BYTE* p, int estimate, const ScanSettings* s)
+{
+    if (!estimate) return 1;
+    int b = p[0];
+    int g = p[1];
+    if (!s->ColorFineEnabled) {
+        int bw = (b * 237) >> 8;
+        int r = (g + bw) >> 1;
+        p[0] = (BYTE)bw;
+        p[2] = (BYTE)r;
+        return 1;
+    }
+    int k = (s->ColorStrength * 256) / 100;
+    int alpha = (s->RedBlend * 256) / 100;
+    int d = b - interp_table(NativeHPoints, 17, g);
+    int deltaB = (k * d + 128) >> 8;
+    int deltaR = (alpha * k * d + 32768) >> 16;
+    int b0 = g + deltaB + s->TintMG + s->TintBY;
+    int r0 = g + deltaR + s->TintMG - (s->TintBY >> 1);
+    int g0 = g;
+    p[0] = (BYTE)apply_contrast_brightness(clamp255(b0), s);
+    p[1] = (BYTE)apply_contrast_brightness(clamp255(g0), s);
+    p[2] = (BYTE)apply_contrast_brightness(clamp255(r0), s);
+    return 1;
+}
+
+static void transform_row(BYTE* row, int w, int estimate, const ScanSettings* s)
+{
+    if (s->StripRepairEnabled) repair_row_native(row, w, s);
+    if (estimate) {
+        for (int x = 0; x < w; x++) transform_pixel3(row + (size_t)x * 3, 1, s);
+    }
+}
+
+static int transform_dib(BYTE* p, int estimate, const ScanSettings* s)
 {
     if (!p) return 0;
     BITMAPINFOHEADER* bi = (BITMAPINFOHEADER*)p;
@@ -242,12 +482,12 @@ static int transform_dib(BYTE* p)
     BYTE* px = p + bi->biSize;
     for (int y = 0; y < rows; y++) {
         BYTE* row = px + (size_t)y * stride;
-        for (int x = 0; x < w; x++) transform_pixel3(row + (size_t)x * 3);
+        transform_row(row, w, estimate, s);
     }
     return 1;
 }
 
-static int transform_mem_xfer(pTW_IMAGEMEMXFER xf)
+static int transform_mem_xfer(pTW_IMAGEMEMXFER xf, int estimate, const ScanSettings* s)
 {
     if (!xf || !xf->Memory.TheMem || xf->BytesWritten == 0) return 0;
     if (xf->Columns < 1 || xf->Rows < 1 || xf->BytesPerRow < (TW_UINT32)xf->Columns * 3) return 0;
@@ -255,12 +495,12 @@ static int transform_mem_xfer(pTW_IMAGEMEMXFER xf)
     BYTE* base = (BYTE*)xf->Memory.TheMem;
     for (TW_UINT32 r = 0; r < xf->Rows; r++) {
         BYTE* row = base + (size_t)r * xf->BytesPerRow;
-        for (TW_UINT32 x = 0; x < xf->Columns; x++) transform_pixel3(row + (size_t)x * 3);
+        transform_row(row, (int)xf->Columns, estimate, s);
     }
     return 1;
 }
 
-static int transform_bmp_file(const char* path)
+static int transform_bmp_file(const char* path, int estimate, const ScanSettings* s)
 {
     if (!path || !path[0]) return 0;
     FILE* f = fopen(path, "rb+");
@@ -284,7 +524,7 @@ static int transform_bmp_file(const char* path)
                     if (data && fseek(f, (long)offBits, SEEK_SET) == 0 && fread(data, 1, total, f) == total) {
                         for (int y = 0; y < rows; y++) {
                             BYTE* row = data + (size_t)y * stride;
-                            for (int x = 0; x < w; x++) transform_pixel3(row + (size_t)x * 3);
+                            transform_row(row, w, estimate, s);
                         }
                         if (fseek(f, (long)offBits, SEEK_SET) == 0) {
                             ok = (fwrite(data, 1, total, f) == total);
@@ -333,12 +573,16 @@ static INT_PTR CALLBACK ModeDialogProc(HWND hDlg, UINT msg, WPARAM wParam, LPARA
     switch (msg) {
     case WM_INITDIALOG:
         CheckRadioButton(hDlg, 101, 102, lParam ? 101 : 102);
+        CheckDlgButton(hDlg, 105, g_dialog_color_fine ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(hDlg, 106, g_dialog_strip_repair ? BST_CHECKED : BST_UNCHECKED);
         SetForegroundWindow(hDlg);
         SetFocus(hDlg);
         return TRUE;
     case WM_COMMAND:
         if (LOWORD(wParam) == IDOK) {
             g_dialog_choice = (IsDlgButtonChecked(hDlg, 101) == BST_CHECKED) ? 1 : 0;
+            g_dialog_color_fine = (IsDlgButtonChecked(hDlg, 105) == BST_CHECKED) ? 1 : 0;
+            g_dialog_strip_repair = (IsDlgButtonChecked(hDlg, 106) == BST_CHECKED) ? 1 : 0;
             EndDialog(hDlg, IDOK);
             return TRUE;
         }
@@ -359,7 +603,7 @@ static int panel_running(void)
     return FindWindowW(NULL, L"CanoScan 3200F Control Panel") != NULL;
 }
 
-static int show_mode_dialog(HWND owner, int* estimate)
+static int show_mode_dialog(HWND owner, int* estimate, ScanSettings* s)
 {
     BYTE buf[2048];
     memset(buf, 0, sizeof(buf));
@@ -370,8 +614,8 @@ static int show_mode_dialog(HWND owner, int* estimate)
     DLGTEMPLATE* dlg = (DLGTEMPLATE*)buf;
     dlg->style = DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
     dlg->dwExtendedStyle = 0;
-    dlg->cdit = 7;
-    dlg->x = 0; dlg->y = 0; dlg->cx = 270; dlg->cy = 154;
+    dlg->cdit = 10;
+    dlg->x = 0; dlg->y = 0; dlg->cx = 270; dlg->cy = 184;
     WORD* p = (WORD*)(dlg + 1);
     *p++ = 0; /* menu */
     *p++ = 0; /* default dialog class */
@@ -379,15 +623,23 @@ static int show_mode_dialog(HWND owner, int* estimate)
     p = add_dlg_item(p, WS_CHILD | WS_VISIBLE, 10, 7, 250, 10, 100, L"Static", L"Choose the color mode before ScanGear opens:");
     p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 12, 22, 246, 10, 101, L"Button", L"Estimated RGB (recommended - removes red-channel bands)");
     p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON, 12, 36, 246, 10, 102, L"Button", L"Raw RGB (untouched Canon output - red-channel fault visible)");
-    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE, 10, 54, 250, 22, 103, L"Static", L"Estimated RGB rebuilds missing red from green and blue; red-only ink appears neutral gray.");
-    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE, 10, 82, 250, 30, 104, L"Static", warning);
-    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 80, 124, 100, 16, IDOK, L"Button", L"Continue to ScanGear");
-    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 188, 124, 68, 16, IDCANCEL, L"Button", L"Cancel");
+    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE, 10, 52, 250, 22, 103, L"Static", L"Estimated RGB rebuilds missing red from green and blue; red-only ink appears neutral gray.");
+    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE, 10, 78, 250, 22, 104, L"Static", warning);
+    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 104, 250, 10, 105, L"Button", L"Enable fine color controls (Estimated RGB)");
+    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 10, 118, 250, 10, 106, L"Button", L"Enable vertical strip repair");
+    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE, 10, 134, 250, 20, 107, L"Static", L"Fine values are edited in Control Panel > Advanced settings and shared with ScanGear.");
+    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 80, 160, 100, 16, IDOK, L"Button", L"Continue to ScanGear");
+    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 188, 160, 68, 16, IDCANCEL, L"Button", L"Cancel");
     align_dword(p);
-    proxy_log("mode dialog: panel_running=%d", panel);
+    g_dialog_choice = *estimate ? 1 : 0;
+    g_dialog_color_fine = s->ColorFineEnabled ? 1 : 0;
+    g_dialog_strip_repair = s->StripRepairEnabled ? 1 : 0;
+    proxy_log("mode dialog: panel_running=%d color_fine=%d strip=%d", panel, s->ColorFineEnabled, s->StripRepairEnabled);
     INT_PTR rc = DialogBoxIndirectParamW(g_self, dlg, IsWindow(owner) ? owner : NULL, ModeDialogProc, (LPARAM)(*estimate ? 1 : 0));
     if (rc == IDOK) {
         *estimate = g_dialog_choice;
+        s->ColorFineEnabled = g_dialog_color_fine;
+        s->StripRepairEnabled = g_dialog_strip_repair;
         return 1;
     }
     return 0;
@@ -421,13 +673,18 @@ TW_UINT16 TW_CALLINGSTYLE DS_Entry(pTW_IDENTITY pOrigin, TW_UINT32 DG, TW_UINT16
             proxy_log("mode dialog cancelled: control panel still running");
             return TWRC_CANCEL;
         }
-        int selected = 1;
-        if (!show_mode_dialog(owner, &selected)) {
+        load_scan_settings(&g_settings);
+        int selected = g_settings.DefaultColorMode ? 1 : 0;
+        if (!show_mode_dialog(owner, &selected, &g_settings)) {
             proxy_log("mode dialog cancelled");
             return TWRC_CANCEL;
         }
         g_estimate_red = selected;
-        proxy_log("mode selected: %s", g_estimate_red ? "estimated RGB" : "raw RGB");
+        save_proxy_dialog_settings(&g_settings);
+        proxy_log("mode selected: %s fine=%d strength=%d blend=%d strip=%d mode=%d x=%d w=%d",
+            g_estimate_red ? "estimated RGB" : "raw RGB", g_settings.ColorFineEnabled,
+            g_settings.ColorStrength, g_settings.RedBlend, g_settings.StripRepairEnabled,
+            g_settings.StripMode, g_settings.StripX, g_settings.StripWidth);
     }
 
     if (DG == DG_CONTROL && DAT == DAT_SETUPFILEXFER && MSG == MSG_SET && pData) {
@@ -441,22 +698,23 @@ TW_UINT16 TW_CALLINGSTYLE DS_Entry(pTW_IDENTITY pOrigin, TW_UINT32 DG, TW_UINT16
 
     TW_UINT16 rc = g_real_entry(pOrigin, DG, DAT, MSG, pData);
 
-    if (g_estimate_red && pData) {
+    if ((g_estimate_red || g_settings.StripRepairEnabled) && pData) {
         if (DG == DG_IMAGE && DAT == DAT_IMAGENATIVEXFER && MSG == MSG_GET && (rc == TWRC_SUCCESS || rc == TWRC_XFERDONE)) {
             TW_HANDLE hDib = *(TW_HANDLE*)pData;
             if (hDib) {
                 BYTE* p = (BYTE*)GlobalLock(hDib);
                 if (p) {
-                    int changed = transform_dib(p);
+                    int changed = transform_dib(p, g_estimate_red, &g_settings);
                     proxy_log("native DIB transform changed=%d", changed);
                     GlobalUnlock(hDib);
                 }
             }
         } else if (DG == DG_IMAGE && DAT == DAT_IMAGEMEMXFER && MSG == MSG_GET && (rc == TWRC_SUCCESS || rc == TWRC_XFERDONE)) {
-            transform_mem_xfer((pTW_IMAGEMEMXFER)pData);
+            int changed = transform_mem_xfer((pTW_IMAGEMEMXFER)pData, g_estimate_red, &g_settings);
+            proxy_log("mem xfer transform changed=%d", changed);
         } else if (DG == DG_IMAGE && DAT == DAT_IMAGEFILEXFER && MSG == MSG_GET && (rc == TWRC_SUCCESS || rc == TWRC_XFERDONE)) {
             if (g_xfer_format == TWFF_BMP) {
-                int changed = transform_bmp_file(g_xfer_path);
+                int changed = transform_bmp_file(g_xfer_path, g_estimate_red, &g_settings);
                 proxy_log("BMP file transform changed=%d path=%s", changed, g_xfer_path);
             }
         }

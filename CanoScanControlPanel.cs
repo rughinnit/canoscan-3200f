@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -56,6 +57,7 @@ namespace CanoScanControlPanel
         const double LinesPerInch = 2400.0;
         static readonly bool ScanFeaturesEnabled = true;
         int bottomLimit = LoadBottomLimit();
+        ScanSettings scanSettings = SettingsStore.Load();
 
         IntPtr h = new IntPtr(-1);
         int currentPort = -1;
@@ -94,6 +96,7 @@ namespace CanoScanControlPanel
         Label lblProgress;
         Label lblSaved;
         Button btnOpenScans;
+        Button btnAdvanced;
         PictureBox picPreview;
         Label lblPreviewInfo;
         Bitmap previewBitmap;
@@ -266,7 +269,7 @@ namespace CanoScanControlPanel
             scanBox.Controls.Add(btnStop);
 
             Label prevNote = new Label();
-            prevNote.Text = "150 dpi live preview; estimated RGB rebuilds missing red from green+blue.";
+            prevNote.Text = "150 dpi preview; Advanced settings control color estimation and strip repair.";
             prevNote.AutoSize = true;
             prevNote.Location = new Point(14, 94);
             prevNote.ForeColor = Color.DimGray;
@@ -334,6 +337,14 @@ namespace CanoScanControlPanel
             btnRefresh.Size = new Size(120, 28);
             btnRefresh.Click += delegate { bootFailed = false; if (h == new IntPtr(-1)) EnsureOpen(); UpdateStatus(); };
             scanBox.Controls.Add(btnRefresh);
+
+            btnAdvanced = new Button();
+            btnAdvanced.Text = "Advanced settings...";
+            btnAdvanced.Font = new Font("Segoe UI", 8.5f);
+            btnAdvanced.Location = new Point(272, 250);
+            btnAdvanced.Size = new Size(130, 28);
+            btnAdvanced.Click += delegate { AdvancedSettingsClicked(); };
+            scanBox.Controls.Add(btnAdvanced);
 
             lblSaved = new Label();
             lblSaved.Location = new Point(14, 282);
@@ -900,6 +911,29 @@ namespace CanoScanControlPanel
             btnCapture.Enabled = atHome && ScanFeaturesEnabled;
             btnStop.Enabled = scanning && moving;
             btnOpenScans.Enabled = !scanning || moving;
+            btnAdvanced.Enabled = !moving && !scanning;
+        }
+
+        void AdvancedSettingsClicked()
+        {
+            if (moving || scanning) return;
+            using (AdvancedSettingsForm f = new AdvancedSettingsForm(scanSettings))
+            {
+                if (f.ShowDialog(this) == DialogResult.OK && f.ResultSettings != null)
+                {
+                    scanSettings = f.ResultSettings;
+                    try
+                    {
+                        SettingsStore.Save(scanSettings);
+                        lblProgress.Text = "Advanced settings saved.";
+                    }
+                    catch (Exception ex)
+                    {
+                        lblProgress.Text = "Settings applied for this session; save failed: " + ex.Message;
+                    }
+                }
+            }
+            UpdateStatus();
         }
 
         void OnTick()
@@ -1159,6 +1193,7 @@ namespace CanoScanControlPanel
             job.Lines = 1754;
             job.ScanLines = job.Lines;
             job.EstimateRed = SelectedEstimateRed(cboPreviewMode);
+            job.Settings = scanSettings.Clone();
             job.OutputPath = null;
             StartScanJob(job);
         }
@@ -1182,6 +1217,7 @@ namespace CanoScanControlPanel
             job.Lines = dpi == 300 ? 3508 : 1754;
             job.ScanLines = job.Lines;
             job.EstimateRed = SelectedEstimateRed(cboCaptureMode);
+            job.Settings = scanSettings.Clone();
             string modeName = code == 3 ? (job.EstimateRed ? "estcolor" : "color") : (code == 2 ? "blue" : (code == 1 ? "green" : "red"));
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "Scans");
             Directory.CreateDirectory(dir);
@@ -1206,6 +1242,7 @@ namespace CanoScanControlPanel
             public int Lines;
             public int ScanLines;
             public bool EstimateRed;
+            public ScanSettings Settings;
             public string OutputPath;
         }
 
@@ -1299,6 +1336,8 @@ namespace CanoScanControlPanel
                 long rawReceived = 0;
                 byte[] lineBuf = new byte[bytesPerLine];
                 int lineFill = 0;
+                Queue<byte[]> bQueue = new Queue<byte[]>();
+                ScanSettings jobSettings = job.Settings ?? new ScanSettings();
                 int chunkMax = job.IsPreview ? 32768 : 65536;
                 Stopwatch sw = Stopwatch.StartNew();
                 lastProgressPostMs = 0;
@@ -1333,43 +1372,7 @@ namespace CanoScanControlPanel
                             if (linesDone < lines)
                             {
                                 int rowBase = linesDone * rowStride;
-                                if (code == 3)
-                                {
-                                    if (job.EstimateRed)
-                                    {
-                                        // Rebuild missing red from clean green and white-balanced blue planes.
-                                        for (int x = 0; x < width; x++)
-                                        {
-                                            int g = lineBuf[width + x];
-                                            int b = lineBuf[2 * width + x];
-                                            int bw = b + (b * 12) / 256; // approx 1.047 white balance gain
-                                            if (bw > 255) bw = 255;
-                                            int r = (g + bw) / 2;
-                                            bgrImage[rowBase + x * 3] = (byte)bw;
-                                            bgrImage[rowBase + x * 3 + 1] = (byte)g;
-                                            bgrImage[rowBase + x * 3 + 2] = (byte)r;
-                                        }
-                                    }
-                                    else
-                                    {
-                                        for (int x = 0; x < width; x++)
-                                        {
-                                            bgrImage[rowBase + x * 3] = lineBuf[2 * width + x];
-                                            bgrImage[rowBase + x * 3 + 1] = lineBuf[width + x];
-                                            bgrImage[rowBase + x * 3 + 2] = lineBuf[x];
-                                        }
-                                    }
-                                }
-                                else
-                                {
-                                    for (int x = 0; x < width; x++)
-                                    {
-                                        byte v = lineBuf[x];
-                                        bgrImage[rowBase + x * 3] = v;
-                                        bgrImage[rowBase + x * 3 + 1] = v;
-                                        bgrImage[rowBase + x * 3 + 2] = v;
-                                    }
-                                }
+                                ImagePipeline.ProcessPanelLine(lineBuf, bgrImage, rowBase, width, code, job.EstimateRed, job.Dpi, jobSettings, bQueue);
                                 linesDone++;
                             }
                             lineFill = 0;

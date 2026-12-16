@@ -40,6 +40,7 @@ The installer offers a `Launch Control Panel` button when finished; otherwise st
 - `Start Live Preview (150 dpi)` streams and paints rows as the carriage moves, then automatically returns the carriage home.
 - `Capture Full A4 Page to BMP` saves 150 or 300 dpi captures to `%USERPROFILE%\Pictures\Scans` and displays the saved image in the preview window, then returns home.
 - The bottom of the control panel window shows a bold red warning: close the control panel before scanning with ScanGear or another TWAIN/WIA application. Only one program can use the scanner at a time.
+- `Advanced settings...` exposes optional fine color controls and vertical strip repair; see "Optional fine controls and strip repair" below.
 
 ## Step 3: Scan from any 32-bit TWAIN application
 
@@ -64,7 +65,7 @@ Diagnostics are written to `%TEMP%\canoscan3200f-twain-proxy.log`. The proxy use
 If ScanGear opens without the Estimated RGB / Raw RGB popup, or shows `Cannot communicate with scanner`, check these in order:
 
 1. Close `CanoScanControlPanel.exe` in Task Manager or with its window close button. Do not scan while the control panel is open. If the blocking warning message box appears, close the control panel and click `Retry`.
-2. Check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (145,408 bytes, not Canon's 81,920-byte original) and that `cisds_original.ds` still exists in the same folder.
+2. Check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (150,016 bytes, not Canon's 81,920-byte original) and that `cisds_original.ds` still exists in the same folder.
 3. If `cisds.ds` was restored to the original Canon file by a Windows driver reinstall, run the updated `CanoScan3200F-Setup.exe` as administrator again. The updated driver package embeds the proxy as `CNQSG85\CISDS.DS`, so reinstalling the device from DriverStore no longer removes the patch.
 4. Close and reopen the TWAIN application, then retry the scan.
 
@@ -84,6 +85,25 @@ The tested scanner unit may have a hardware fault in its red channel (red CCD li
 Estimated RGB is available in both the control panel and the patched native TWAIN path:
 
 - Control panel: select `Color (estimated RGB)` instead of `Color (RGB)` in either the Preview channel or Capture channel dropdown.
-- Native TWAIN path: the proxy shows the Estimated RGB / Raw RGB popup before ScanGear. Estimated RGB rewrites 24-bit color DIBs, memory-transfer chunks, and BMP file transfers using `B_wb = B * 237 / 256` and `R = (G + B_wb) / 2`. Raw RGB skips all rewriting. Grayscale data is not modified.
+- Native TWAIN path: the proxy shows the Estimated RGB / Raw RGB popup before ScanGear. Estimated RGB rewrites 24-bit color DIBs, memory-transfer chunks, and BMP file transfers. With fine color enabled (default) it uses the neutral-axis color estimate and optional strip repair; with fine color disabled it uses the legacy `B_wb = B * 237 / 256`, `R = (G + B_wb) / 2`. Raw RGB skips color estimation unless strip repair is enabled. Grayscale data is not color-transformed.
 
 Estimated RGB produces a clean neutral image without red bands, but true red-only hues cannot be recovered from green and blue alone; red headings and red ink appear dark neutral gray. Grayscale Blue and Grayscale Green remain the most accurate modes.
+
+## Optional fine controls and strip repair
+
+All corrections in this section are optional and selectable. The defaults enable the improved fine color estimate and calibrated strip repair for this scanner unit; each can be disabled independently.
+
+Open `CanoScan Control Panel` and click `Advanced settings...`:
+
+- `Color estimation` (applies only to `Color (estimated RGB)` in the panel and `Estimated RGB` in the patched TWAIN popup):
+  - `Enable fine color controls`: default on. When off, the panel uses `B_wb = B * 1.047`, `R = (G + B_wb) / 2` and the TWAIN proxy uses `B_wb = B * 237 / 256`, `R = (G + B_wb) / 2`.
+  - Color strength from blue deviation 0..100 (default 75); red blend green-only 0 to blue-weighted 100 (default 50); magenta/green tint -30..30 (default 0); yellow/blue tint -30..30 (default 0); brightness -40..40 (default 0); contrast 75..125 (default 100); direct-USB green/blue stagger alignment (default on).
+- `Vertical strip / column repair`:
+  - `Enable vertical strip repair`: default on.
+  - Repair mode: `Calibrated scanner columns` (default, per-channel defect tables for this scanner unit), `Manual fixed column band` (X 1..2478 at reference width 2480, default 426; width 1..64, default 3), or `Auto detect isolated 1 px lines`.
+  - Repair strength 0..100 (default 100).
+- `Reset defaults` restores all compiled defaults.
+
+The patched TWAIN color-mode popup shows `Enable fine color controls` and `Enable vertical strip repair` checkboxes and shares the saved registry settings with the control panel. Settings are stored per-user in `HKCU\Software\CanoScan3200F\ScanSettings`; the installer writes machine defaults to `HKLM\Software\CanoScan3200F\Defaults`.
+
+The calibrated strip tables and direct-USB stagger compensation were measured on the tested CanoScan 3200F unit. On another unit with different optics or without the vertical band, disable strip repair or use `Auto detect` / `Manual` mode. The red channel hardware fault is not repaired by column interpolation; red-only content in Estimated RGB still appears neutral gray.

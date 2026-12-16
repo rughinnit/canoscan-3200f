@@ -4,8 +4,8 @@ Native Windows 11 x64 stack for the Canon CanoScan 3200F scanner:
 
 - x64 Canon CNQ3200 USB/STI driver package (built from Canon ScanGear 8.5.1.1, locally signed) with the patched TWAIN proxy embedded as `CNQSG85\CISDS.DS` so Windows driver reinstalls keep it.
 - Patched ScanGear TWAIN data source (`cisds.ds` proxy) that works system-wide for 32-bit TWAIN applications.
-- Color mode popup before ScanGear: Estimated RGB or Raw RGB, with a warning to close the control panel before scanning.
-- Control panel with carriage movement, sensor home, 150 dpi live preview, 150/300 dpi A4 capture, auto-home, channel selection, and an on-window warning to close it before scanning in ScanGear.
+- Color mode popup before ScanGear: Estimated RGB or Raw RGB, optional fine color and strip-repair checkboxes, and a warning to close the control panel before scanning.
+- Control panel with carriage movement, sensor home, 150 dpi live preview, 150/300 dpi A4 capture, auto-home, channel selection, an `Advanced settings...` dialog for optional color/strip corrections, and an on-window warning to close it before scanning in ScanGear.
 - Locally built single executable installer `CanoScan3200F-Setup.exe` combining driver, patched TWAIN proxy, firmware 0054, control panel, documentation, and license from local Canon inputs; the installer binary is not redistributed in this repository.
 
 ## New computer setup for a new user
@@ -83,15 +83,16 @@ Launch `CanoScan Control Panel` from the desktop or Start Menu and check:
 
 1. Close `CanoScanControlPanel.exe` completely.
 2. Open a 32-bit TWAIN application and start a scan from the installed `CanoScan 3200/3200F` source.
-3. The patched proxy shows the `CanoScan 3200F - Color Mode` popup before ScanGear opens. Choose `Estimated RGB (recommended - removes red-channel bands)` or `Raw RGB`, close the control panel if the popup warns that it is running, and click `Continue to ScanGear`. If a warning message box says `CanoScanControlPanel is currently running`, close the control panel and click `Retry`, or click `Cancel` to abort.
+3. The patched proxy shows the `CanoScan 3200F - Color Mode` popup before ScanGear opens. Choose `Estimated RGB (recommended - removes red-channel bands)` or `Raw RGB`, leave `Enable fine color controls` and `Enable vertical strip repair` checked for the recommended corrected output or uncheck either to disable that correction, close the control panel if the popup warns that it is running, and click `Continue to ScanGear`. If a warning message box says `CanoScanControlPanel is currently running`, close the control panel and click `Retry`, or click `Cancel` to abort.
 4. Use ScanGear to scan the page.
+5. Fine color strength, red blend, tints, brightness, contrast, stagger alignment, and strip repair mode/position/width/strength are edited in `CanoScan Control Panel` -> `Advanced settings...`; the TWAIN popup shares the same saved settings.
 
 ### New-user troubleshooting
 
 - `Missing local Canon driver package` or `Could not find the Canon CNQ3200 driver layout`: your `SetupSG.exe` path is wrong or is not the original ScanGear CS 8.5.1.1 package. Rerun Step 2 with the correct file.
 - `Windows SDK tool not found: makecat.exe` or `signtool.exe`: install the Windows SDK / Visual Studio Build Tools with the Windows 11 SDK and rerun Step 3.
 - Driver installation fails: confirm you ran the installer as administrator, close other scanner applications, and read `%TEMP%\CanoScan3200F-install.log`.
-- The color popup is missing or ScanGear says `Cannot communicate with scanner`: close `CanoScanControlPanel.exe`, check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (145,408 bytes) and `cisds_original.ds` exists, then rerun the installer as administrator.
+- The color popup is missing or ScanGear says `Cannot communicate with scanner`: close `CanoScanControlPanel.exe`, check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (150,016 bytes) and `cisds_original.ds` exists, then rerun the installer as administrator.
 - The control panel works but your scanning app cannot see the scanner: use a 32-bit TWAIN application. 64-bit TWAIN, 64-bit WIA drivers, and the modern Windows Scan app are not supported by this package.
 - If you rebuild the native proxy again, run `powershell -ExecutionPolicy Bypass -File .\native\build-native.ps1`, which requires the C++ Build Tools compiler with x86 support, then rerun Step 3.
 
@@ -153,8 +154,9 @@ Instead of a per-application launcher, the installer replaces `cisds.ds` with a 
   - `Estimated RGB (recommended - removes red-channel bands)` - default.
   - `Raw RGB (untouched Canon output - red-channel fault visible)`.
 - The dialog includes a warning line telling the user to close `CanoScanControlPanel` before continuing. If the control panel window is running when the scan is about to start, the proxy also shows a blocking warning message box with Retry/Cancel: close `CanoScanControlPanel`, then click Retry to continue, or click Cancel to abort the scan. Only one program can use the scanner at a time.
+- The dialog also exposes optional checkboxes for fine color controls and vertical strip repair. The TWAIN path reads the shared settings saved from the control panel, including strip repair mode and the fine color values; disabling fine color restores the legacy `B_wb = B * 237 / 256`, `R = (G + B_wb) / 2` estimate.
 - Clicking `Continue to ScanGear` forwards the call to the original Canon driver, which opens the official ScanGear CS window. Clicking `Cancel` returns `TWRC_CANCEL`.
-- In Estimated RGB mode the proxy rewrites 24-bit BI_RGB scan data after the original driver returns it, using native Canon TWAIN white balance (`B_wb = B * 237 / 256`, `R = (G + B_wb) / 2`). It supports native DIB transfer, TWAIN memory transfer, and BMP file transfer. Grayscale data and Raw RGB mode are left untouched.
+- In Estimated RGB mode the proxy rewrites 24-bit BI_RGB scan data after the original driver returns it. With fine color enabled (default) it uses a neutral-axis color estimate with optional tint/brightness/contrast controls; with fine color disabled it uses the legacy native Canon TWAIN white balance. Strip repair can independently repair calibrated native columns, a manual column band, or isolated 1 px lines before conversion, and can be turned off. It supports native DIB transfer, TWAIN memory transfer, and BMP file transfer. Grayscale data is not color-transformed; Raw RGB skips color estimation unless strip repair is enabled.
 - No Foxit-specific launcher or shortcut is required. Any 32-bit TWAIN application that invokes scanning on `CanoScan 3200/3200F` goes through the patched ScanGear path and shows the mode popup before ScanGear.
 - 64-bit TWAIN applications, 64-bit WIA drivers, and the modern Windows Scan app are not covered; this Canon package provides a 32-bit TWAIN data source only.
 - Close `CanoScanControlPanel.exe` before scanning with ScanGear or another TWAIN application; direct USB access is exclusive. The control panel shows a permanent warning on its window, and the proxy popup shows an extra warning if it detects the panel is still open. If the popup is missing and ScanGear reports `Cannot communicate with scanner`, close the control panel and rerun the updated installer; an older driver reinstall may have overwritten `cisds.ds` with Canon's original file. The embedded proxy in the rebuilt driver package prevents future reinstalls from undoing the patch.
@@ -167,7 +169,8 @@ Instead of a per-application launcher, the installer replaces `cisds.ds` with a 
 - Live preview: 150 dpi grayscale (Blue or Green), 1240 x 1754 output pixels, painting rows while bulk data arrives.
 - Full captures: 150 dpi (1240 x 1754) and 300 dpi (2480 x 3508) BMP under `Pictures\Scans`.
 - After preview or capture finishes, the panel runs the reference sensor-guided home sequence `0x71` and waits for line 0 plus home sensor confirmation before re-enabling scan controls.
-- Channels: both preview and capture expose Grayscale (Blue channel), Grayscale (Green channel), Grayscale (Red channel), Color (RGB), and Color (estimated RGB). The direct USB estimated mode uses `B_wb = B * 1.047`, `R = (G + B_wb) / 2`, matching the direct-USB channel balance.
+- Channels: both preview and capture expose Grayscale (Blue channel), Grayscale (Green channel), Grayscale (Red channel), Color (RGB), and Color (estimated RGB). The estimated mode uses the optional fine color pipeline when enabled, or the legacy direct-USB formula `B_wb = B * 1.047`, `R = (G + B_wb) / 2` when fine color is disabled.
+- `Advanced settings...` opens the optional corrections dialog: fine color controls (enable/disable, color strength 0..100 default 75, red blend 0..100 default 50, magenta/green tint -30..30, yellow/blue tint -30..30, brightness -40..40, contrast 75..125, direct-USB green/blue stagger alignment), and vertical strip repair (enable/disable, calibrated scanner columns default, manual fixed band X 1..2478/width 1..64, auto isolated 1 px lines, strength 0..100). All corrections can be disabled independently; settings are saved to `HKCU\Software\CanoScan3200F\ScanSettings` with installer defaults in `HKLM\Software\CanoScan3200F\Defaults`, and the TWAIN proxy reads the same settings. Calibrated strip tables are matched to the tested scanner unit.
 - The bottom of the control panel window carries a bold warning: close the control panel before scanning with ScanGear or another TWAIN/WIA application.
 - DPI choices: 150 and 300 dpi are exposed and verified. The SANE reference lists 75/150/300/600/1200; 75 dpi is marked non-functional/buggy and excluded, while 600/1200 need additional parameter tables and CCD handling not ported yet.
 
@@ -209,6 +212,7 @@ The included `setup\install-driver.ps1` provides a scripted driver and proxy ins
 ## Repository layout
 
 - `CanoScanControlPanel.cs` / `CanoScanControlPanel.exe` - control panel source and binary.
+- `ScanPipeline.cs` - optional color estimation, strip repair, shared settings storage, and Advanced settings dialog source compiled into the control panel.
 - `build.ps1` - control panel build script.
 - `native/twain_proxy.c`, `native/twain_proxy.def` - native patched TWAIN proxy data source source files.
 - `native/cisds_proxy.ds` - built 32-bit TWAIN proxy.

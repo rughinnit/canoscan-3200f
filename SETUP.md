@@ -14,6 +14,7 @@ Because the installer bundles Canon proprietary driver files and firmware, `Cano
 - Administrator rights for installation.
 - Canon CanoScan 3200F/3200 connected by USB with its power supply.
 - Any 32-bit TWAIN scanning application (for example Foxit PDF Editor 12 is 32-bit).
+- Do not install `CanoScan Toolbox`; it is a separate legacy Canon utility that this stack does not use. ScanGear CS is the Canon scanner application used through TWAIN.
 
 ## Step 1: Run the installer
 
@@ -67,7 +68,7 @@ Diagnostics are written to `%TEMP%\canoscan3200f-twain-proxy.log`. The proxy use
 If ScanGear opens without the Estimated RGB / Raw RGB popup, or shows `Cannot communicate with scanner`, check these in order:
 
 1. Close `CanoScanControlPanel.exe` in Task Manager or with its window close button. Do not scan while the control panel is open. If the blocking warning message box appears, close the control panel and click `Retry`.
-2. Check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (150,016 bytes, not Canon's 81,920-byte original) and that `cisds_original.ds` still exists in the same folder.
+2. Check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (153,088 bytes if built from current source; older releases were 150,016 or 145,408 bytes, not Canon's 81,920-byte original) and that `cisds_original.ds` still exists in the same folder.
 3. If `cisds.ds` was restored to the original Canon file by a Windows driver reinstall, run the updated `CanoScan3200F-Setup.exe` as administrator again. The updated driver package embeds the proxy as `CNQSG85\CISDS.DS`, so reinstalling the device from DriverStore no longer removes the patch.
 4. Close and reopen the TWAIN application, then retry the scan.
 

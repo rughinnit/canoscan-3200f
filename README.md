@@ -96,7 +96,7 @@ Launch `CanoScan Control Panel` from the desktop or Start Menu and check:
 - `Missing local Canon driver package` or `Could not find the Canon CNQ3200 driver layout`: your `SetupSG.exe` path is wrong or is not the original ScanGear CS 8.5.1.1 package. Rerun Step 2 with the correct file.
 - `Windows SDK tool not found: makecat.exe` or `signtool.exe`: install the Windows SDK / Visual Studio Build Tools with the Windows 11 SDK and rerun Step 3.
 - Driver installation fails: confirm you ran the installer as administrator, close other scanner applications, and read `%TEMP%\CanoScan3200F-install.log`.
-- The color popup is missing or ScanGear says `Cannot communicate with scanner`: close `CanoScanControlPanel.exe`, check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (150,016 bytes) and `cisds_original.ds` exists, then rerun the installer as administrator.
+- The color popup is missing or ScanGear says `Cannot communicate with scanner`: close `CanoScanControlPanel.exe`, check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (153,088 bytes if built from current source; older releases were 150,016 or 145,408 bytes) and `cisds_original.ds` exists, then rerun the installer as administrator.
 - The control panel works but your scanning app cannot see the scanner: use a 32-bit TWAIN application. 64-bit TWAIN, 64-bit WIA drivers, and the modern Windows Scan app are not supported by this package.
 - If you rebuild the native proxy again, run `powershell -ExecutionPolicy Bypass -File .\native\build-native.ps1`, which requires the C++ Build Tools compiler with x86 support, then rerun Step 3.
 
@@ -118,6 +118,15 @@ The tested scanner unit may have a hardware fault in its red channel (red CCD li
 - The official Canon TWAIN/ScanGear driver shows the same red/pink artifacts, so this is not limited to the control panel.
 
 This is hardware-specific and may not affect every CanoScan 3200F. Before assuming the scanner is faulty, test with `Grayscale (Red channel)` in the control panel and compare with blue/green. Software cannot recover true red reflectance that the scanner never captured. `Color (estimated RGB)` rebuilds red from the clean green and blue channels to remove banding and produce a clean, neutral, readable image, but red-only inks and headings appear as dark neutral gray rather than true red.
+
+## CanoScan Toolbox is not used
+
+`CanoScan Toolbox Ver4.5` is a separate legacy Canon utility/installer that is sometimes bundled with the scanner software on the original CD or downloads. This project does not use, launch, bundle, or install CanoScan Toolbox.
+
+- The only Canon scanning application used by this stack is ScanGear CS 8.5.1.1, reached through the TWAIN data source (`cisds.ds` proxy) and the ScanGear files in `C:\Windows\twain_32\CNQ3200`.
+- The control panel communicates with the scanner directly over USB through `usbscan.sys`; it does not depend on Toolbox.
+- Do not install CanoScan Toolbox on a new computer for this stack. If Toolbox is already installed, uninstall it through Windows Settings > Installed apps or Control Panel. Removing Toolbox does not remove or affect ScanGear CS, the CNQ3200 driver, or the patched TWAIN stack.
+- Do not delete the ScanGear folder `C:\Windows\twain_32\CNQ3200` or the `Canon\ScanGear` registry keys when removing Toolbox.
 
 ## Single executable installer
 

@@ -23,6 +23,7 @@ namespace CanoScanControlPanel
         CheckBox chkStagger;
         CheckBox chkRepair;
         CheckBox chkPickStrips;
+        CheckBox chkManualCalibrated;
         ComboBox cboStripMode;
         ListBox lstStrips;
         Button btnRemoveStrip;
@@ -174,25 +175,32 @@ namespace CanoScanControlPanel
             cboStripMode.Size = new Size(300, 24);
             gbRepair.Controls.Add(cboStripMode);
 
-            rowStripW = MakeRow(gbRepair, 78, "New strip width (reference px)", 1, 2478, s.StripWidth, 100, 1);
-            rowStripStrength = MakeRow(gbRepair, 118, "Repair strength (%)", 0, 1000, s.StripStrength, 100, 5);
+            rowStripW = MakeRow(gbRepair, 74, "New strip width (reference px)", 1, 2478, s.StripWidth, 100, 1);
+            rowStripStrength = MakeRow(gbRepair, 112, "Repair strength (%)", 0, 1000, s.StripStrength, 100, 5);
 
             chkPickStrips = new CheckBox();
             chkPickStrips.Text = "Pick strips on preview: click or drag horizontally";
             chkPickStrips.AutoSize = true;
-            chkPickStrips.Location = new Point(14, 154);
+            chkPickStrips.Location = new Point(14, 144);
             chkPickStrips.Checked = true;
             gbRepair.Controls.Add(chkPickStrips);
 
+            chkManualCalibrated = new CheckBox();
+            chkManualCalibrated.Text = "Also apply calibrated scanner columns in manual mode";
+            chkManualCalibrated.AutoSize = true;
+            chkManualCalibrated.Location = new Point(14, 166);
+            chkManualCalibrated.Checked = s.StripManualUseCalibrated;
+            gbRepair.Controls.Add(chkManualCalibrated);
+
             lstStrips = new ListBox();
-            lstStrips.Location = new Point(14, 178);
-            lstStrips.Size = new Size(330, 64);
+            lstStrips.Location = new Point(14, 190);
+            lstStrips.Size = new Size(330, 58);
             lstStrips.Font = new Font("Segoe UI", 8.5f);
             gbRepair.Controls.Add(lstStrips);
 
             btnRemoveStrip = new Button();
             btnRemoveStrip.Text = "Remove selected";
-            btnRemoveStrip.Location = new Point(352, 178);
+            btnRemoveStrip.Location = new Point(352, 190);
             btnRemoveStrip.Size = new Size(162, 28);
             btnRemoveStrip.Click += delegate
             {
@@ -208,7 +216,7 @@ namespace CanoScanControlPanel
 
             btnClearStrips = new Button();
             btnClearStrips.Text = "Clear all strips";
-            btnClearStrips.Location = new Point(352, 210);
+            btnClearStrips.Location = new Point(352, 222);
             btnClearStrips.Size = new Size(162, 28);
             btnClearStrips.Click += delegate
             {
@@ -220,8 +228,8 @@ namespace CanoScanControlPanel
             gbRepair.Controls.Add(btnClearStrips);
 
             Label repairNote = new Label();
-            repairNote.Text = "Manual mode: enable pick, then click a vertical strip on the preview or drag across its width. Add as many strips as needed; changes rebuild the preview live.";
-            repairNote.Location = new Point(14, 250);
+            repairNote.Text = "Manual mode: enable pick, then click a vertical strip on the preview or drag across its width. Optionally also apply calibrated scanner columns; changes rebuild the preview live.";
+            repairNote.Location = new Point(14, 254);
             repairNote.Size = new Size(500, 42);
             repairNote.Font = new Font("Segoe UI", 8f);
             repairNote.ForeColor = Color.DimGray;
@@ -257,6 +265,7 @@ namespace CanoScanControlPanel
                 rowStripW.Number.Value = Clamp(d.StripWidth, 1, 2478);
                 rowStripStrength.Number.Value = Clamp(d.StripStrength, 0, 1000);
                 chkPickStrips.Checked = true;
+                chkManualCalibrated.Checked = d.StripManualUseCalibrated;
                 bands.Clear();
                 if (d.StripBandsFlat != null)
                 {
@@ -285,6 +294,7 @@ namespace CanoScanControlPanel
             chkRepair.CheckedChanged += OnControlChanged;
             cboStripMode.SelectedIndexChanged += OnControlChanged;
             chkPickStrips.CheckedChanged += OnControlChanged;
+            chkManualCalibrated.CheckedChanged += OnControlChanged;
             lstStrips.SelectedIndexChanged += delegate { UpdateEnabled(); };
 
             RefreshBandList();
@@ -392,6 +402,7 @@ namespace CanoScanControlPanel
             s.StripMode = cboStripMode.SelectedIndex;
             s.StripWidth = (int)rowStripW.Number.Value;
             s.StripStrength = (int)rowStripStrength.Number.Value;
+            s.StripManualUseCalibrated = chkManualCalibrated.Checked;
             s.StripBandsFlat = GetBandsFlat();
             s.StripX = s.StripBandsFlat.Length >= 2 ? s.StripBandsFlat[0] : 426;
             return s;
@@ -415,6 +426,7 @@ namespace CanoScanControlPanel
             rowStripW.Slider.Enabled = manual;
             rowStripW.Number.Enabled = manual;
             chkPickStrips.Enabled = manual;
+            if (chkManualCalibrated != null) chkManualCalibrated.Enabled = manual;
             lstStrips.Enabled = manual;
             if (btnRemoveStrip != null) btnRemoveStrip.Enabled = manual && lstStrips.SelectedIndex >= 0;
             if (btnClearStrips != null) btnClearStrips.Enabled = manual && bands.Count > 0;

@@ -97,6 +97,7 @@ typedef struct {
     int StripX;
     int StripWidth;
     int StripStrength;
+    int StripManualUseCalibrated;
     int StripBandCount;
     int StripBandX[64];
     int StripBandW[64];
@@ -260,6 +261,7 @@ static void settings_defaults(ScanSettings* s)
     s->StripX = 426;
     s->StripWidth = 3;
     s->StripStrength = 100;
+    s->StripManualUseCalibrated = 0;
     s->StripBandCount = 1;
     s->StripBandX[0] = 426;
     s->StripBandW[0] = 3;
@@ -358,6 +360,7 @@ static void load_scan_settings(ScanSettings* s)
     s->StripX = setting_get(L"StripX", s->StripX, 1, 2478);
     s->StripWidth = setting_get(L"StripWidth", s->StripWidth, 1, 2478);
     s->StripStrength = setting_get(L"StripStrength", s->StripStrength, 0, 1000);
+    s->StripManualUseCalibrated = setting_get(L"StripManualUseCalibrated", s->StripManualUseCalibrated, 0, 1);
     {
         wchar_t bands[2048];
         int have = 0;
@@ -492,6 +495,10 @@ static void repair_row_native(BYTE* row, int w, const ScanSettings* s)
 {
     if (!s->StripRepairEnabled || w < 3) return;
     if (s->StripMode == 1) {
+        if (s->StripManualUseCalibrated) {
+            repair_interp_channel(row, w, 0, NativeBlueSpans, 6, 1273, s->StripStrength);
+            repair_interp_channel(row, w, 1, NativeGreenSpans, 2, 1273, s->StripStrength);
+        }
         repair_manual_channel(row, w, 0, s->StripStrength, s);
         repair_manual_channel(row, w, 1, s->StripStrength, s);
         return;

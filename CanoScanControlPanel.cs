@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using System.IO;
@@ -108,6 +109,19 @@ namespace CanoScanControlPanel
         PictureBox picPreview;
         Label lblPreviewInfo;
         Bitmap previewBitmap;
+        Button btnZoomOut;
+        Button btnZoomIn;
+        Button btnZoomFit;
+        Button btnZoomActual;
+        Label lblPreviewZoom;
+        const double MaxPreviewZoom = 16.0;
+        double previewZoom = 1.0;
+        double previewPanX = 0;
+        double previewPanY = 0;
+        bool previewPanning = false;
+        Point previewPanStartMouse;
+        double previewPanStartX = 0;
+        double previewPanStartY = 0;
         long lastProgressPostMs = 0;
         AdvancedSettingsPanel settingsPanel;
         System.Windows.Forms.Timer settingsTimer;
@@ -396,15 +410,71 @@ namespace CanoScanControlPanel
 
             picPreview = new PictureBox();
             picPreview.Location = new Point(12, 24);
-            picPreview.Size = new Size(452, 590);
+            picPreview.Size = new Size(452, 560);
             picPreview.BorderStyle = BorderStyle.FixedSingle;
             picPreview.BackColor = Color.FromArgb(40, 40, 40);
-            picPreview.SizeMode = PictureBoxSizeMode.Zoom;
+            picPreview.SizeMode = PictureBoxSizeMode.Normal;
+            picPreview.TabStop = true;
             picPreview.Paint += PicPreview_Paint;
             picPreview.MouseDown += PicPreview_MouseDown;
             picPreview.MouseMove += PicPreview_MouseMove;
             picPreview.MouseUp += PicPreview_MouseUp;
+            picPreview.MouseWheel += PicPreview_MouseWheel;
             previewBox.Controls.Add(picPreview);
+
+            Label zoomLabel = new Label();
+            zoomLabel.Text = "Zoom:";
+            zoomLabel.AutoSize = true;
+            zoomLabel.Location = new Point(12, 594);
+            previewBox.Controls.Add(zoomLabel);
+
+            btnZoomOut = new Button();
+            btnZoomOut.Text = "-";
+            btnZoomOut.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            btnZoomOut.Location = new Point(50, 589);
+            btnZoomOut.Size = new Size(26, 24);
+            btnZoomOut.Click += delegate { ZoomPreviewBy(1.0 / 1.25, picPreview.ClientSize.Width / 2, picPreview.ClientSize.Height / 2); };
+            previewBox.Controls.Add(btnZoomOut);
+
+            lblPreviewZoom = new Label();
+            lblPreviewZoom.Text = "--";
+            lblPreviewZoom.TextAlign = ContentAlignment.MiddleCenter;
+            lblPreviewZoom.Location = new Point(78, 594);
+            lblPreviewZoom.Size = new Size(42, 18);
+            lblPreviewZoom.Font = new Font("Segoe UI", 8.5f);
+            previewBox.Controls.Add(lblPreviewZoom);
+
+            btnZoomIn = new Button();
+            btnZoomIn.Text = "+";
+            btnZoomIn.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            btnZoomIn.Location = new Point(122, 589);
+            btnZoomIn.Size = new Size(26, 24);
+            btnZoomIn.Click += delegate { ZoomPreviewBy(1.25, picPreview.ClientSize.Width / 2, picPreview.ClientSize.Height / 2); };
+            previewBox.Controls.Add(btnZoomIn);
+
+            btnZoomFit = new Button();
+            btnZoomFit.Text = "Fit";
+            btnZoomFit.Location = new Point(152, 589);
+            btnZoomFit.Size = new Size(40, 24);
+            btnZoomFit.Click += delegate { ResetPreviewZoom(); };
+            previewBox.Controls.Add(btnZoomFit);
+
+            btnZoomActual = new Button();
+            btnZoomActual.Text = "100%";
+            btnZoomActual.Location = new Point(196, 589);
+            btnZoomActual.Size = new Size(46, 24);
+            btnZoomActual.Click += delegate { ZoomPreviewToActual(); };
+            previewBox.Controls.Add(btnZoomActual);
+
+            Label zoomHint = new Label();
+            zoomHint.Text = "Wheel zoom; Ctrl or middle-drag pan";
+            zoomHint.AutoSize = true;
+            zoomHint.Location = new Point(252, 594);
+            zoomHint.Font = new Font("Segoe UI", 7.5f);
+            zoomHint.ForeColor = Color.DimGray;
+            previewBox.Controls.Add(zoomHint);
+            UpdateZoomUi();
+            UpdatePreviewCursor();
 
             lblPreviewInfo = new Label();
             lblPreviewInfo.AutoSize = true;
@@ -1598,8 +1668,7 @@ namespace CanoScanControlPanel
                 {
                     if (previewBitmap != null) { previewBitmap.Dispose(); previewBitmap = null; }
                     previewBitmap = new Bitmap(lastSaved);
-                    picPreview.Image = previewBitmap;
-                    picPreview.Invalidate();
+                    ResetPreviewZoom();
                     lblPreviewInfo.Text = "ScanGear image: " + Path.GetFileName(lastSaved);
                 }
                 catch { }
@@ -1691,20 +1760,155 @@ namespace CanoScanControlPanel
             try { picPreview.Invalidate(); } catch { }
         }
 
+        double GetPreviewFitScale()
+        {
+            if (previewBitmap == null) return 1.0;
+            int cw = Math.Max(1, picPreview.ClientSize.Width);
+            int ch = Math.Max(1, picPreview.ClientSize.Height);
+            return Math.Min((double)cw / previewBitmap.Width, (double)ch / previewBitmap.Height);
+        }
+
+        void GetPreviewLayout(out double scale, out int dw, out int dh, out int ox, out int oy)
+        {
+            scale = 1.0;
+            dw = dh = ox = oy = 0;
+            if (previewBitmap == null) return;
+            int cw = Math.Max(1, picPreview.ClientSize.Width);
+            int ch = Math.Max(1, picPreview.ClientSize.Height);
+            int iw = previewBitmap.Width;
+            int ih = previewBitmap.Height;
+            double fit = Math.Min((double)cw / iw, (double)ch / ih);
+            double z = previewZoom;
+            if (z < 1.0) z = 1.0;
+            if (z > MaxPreviewZoom) z = MaxPreviewZoom;
+            scale = fit * z;
+            dw = Math.Max(1, (int)Math.Round(iw * scale));
+            dh = Math.Max(1, (int)Math.Round(ih * scale));
+            if (z <= 1.0001 || (dw <= cw && dh <= ch))
+            {
+                ox = (cw - dw) / 2;
+                oy = (ch - dh) / 2;
+                previewPanX = ox;
+                previewPanY = oy;
+                return;
+            }
+            double px = previewPanX;
+            double py = previewPanY;
+            if (dw <= cw)
+            {
+                ox = (cw - dw) / 2;
+            }
+            else
+            {
+                if (px > 0) px = 0;
+                if (px < cw - dw) px = cw - dw;
+                ox = (int)Math.Round(px);
+            }
+            if (dh <= ch)
+            {
+                oy = (ch - dh) / 2;
+            }
+            else
+            {
+                if (py > 0) py = 0;
+                if (py < ch - dh) py = ch - dh;
+                oy = (int)Math.Round(py);
+            }
+            previewPanX = ox;
+            previewPanY = oy;
+        }
+
         Rectangle GetPreviewImageRect()
         {
             if (previewBitmap == null) return Rectangle.Empty;
-            int cw = picPreview.ClientSize.Width;
-            int ch = picPreview.ClientSize.Height;
-            if (cw <= 0 || ch <= 0) return Rectangle.Empty;
-            double sx = (double)cw / previewBitmap.Width;
-            double sy = (double)ch / previewBitmap.Height;
-            double scale = Math.Min(sx, sy);
-            int dw = (int)Math.Round(previewBitmap.Width * scale);
-            int dh = (int)Math.Round(previewBitmap.Height * scale);
-            int ox = (cw - dw) / 2;
-            int oy = (ch - dh) / 2;
+            double scale;
+            int dw, dh, ox, oy;
+            GetPreviewLayout(out scale, out dw, out dh, out ox, out oy);
+            if (dw <= 0 || dh <= 0) return Rectangle.Empty;
             return new Rectangle(ox, oy, dw, dh);
+        }
+
+        void UpdateZoomUi()
+        {
+            if (lblPreviewZoom == null) return;
+            bool has = previewBitmap != null;
+            double z = Math.Max(1.0, Math.Min(MaxPreviewZoom, previewZoom));
+            double pct = has ? GetPreviewFitScale() * z * 100.0 : 0.0;
+            lblPreviewZoom.Text = has ? ((int)Math.Round(pct)) + "%" : "--";
+            if (btnZoomOut != null) btnZoomOut.Enabled = has && z > 1.0001;
+            if (btnZoomIn != null) btnZoomIn.Enabled = has && z < MaxPreviewZoom - 0.001;
+            if (btnZoomFit != null) btnZoomFit.Enabled = has && z > 1.0001;
+            if (btnZoomActual != null) btnZoomActual.Enabled = has;
+        }
+
+        void UpdatePreviewCursor()
+        {
+            if (picPreview == null) return;
+            Cursor target = Cursors.Default;
+            if (previewPanning) target = Cursors.SizeAll;
+            else if (settingsPanel != null && settingsPanel.IsStripPicking) target = Cursors.Cross;
+            if (picPreview.Cursor != target) picPreview.Cursor = target;
+        }
+
+        void ResetPreviewZoom()
+        {
+            previewZoom = 1.0;
+            previewPanX = 0;
+            previewPanY = 0;
+            previewPanning = false;
+            UpdateZoomUi();
+            UpdatePreviewCursor();
+            try { if (picPreview != null) picPreview.Invalidate(); } catch { }
+        }
+
+        void ZoomPreviewTo(double newZoom, int anchorX, int anchorY)
+        {
+            if (previewBitmap == null || picPreview == null) return;
+            if (newZoom < 1.0) newZoom = 1.0;
+            if (newZoom > MaxPreviewZoom) newZoom = MaxPreviewZoom;
+            if (newZoom <= 1.0001)
+            {
+                ResetPreviewZoom();
+                return;
+            }
+            double oldScale;
+            int dw, dh, ox, oy;
+            GetPreviewLayout(out oldScale, out dw, out dh, out ox, out oy);
+            if (oldScale <= 0) return;
+            double imgU = (anchorX - ox) / oldScale;
+            double imgV = (anchorY - oy) / oldScale;
+            previewZoom = newZoom;
+            double newScale = GetPreviewFitScale() * previewZoom;
+            previewPanX = anchorX - imgU * newScale;
+            previewPanY = anchorY - imgV * newScale;
+            GetPreviewLayout(out oldScale, out dw, out dh, out ox, out oy);
+            UpdateZoomUi();
+            UpdatePreviewCursor();
+            picPreview.Invalidate();
+        }
+
+        void ZoomPreviewBy(double factor, int anchorX, int anchorY)
+        {
+            if (previewBitmap == null) return;
+            double z = Math.Max(1.0, Math.Min(MaxPreviewZoom, previewZoom));
+            ZoomPreviewTo(z * factor, anchorX, anchorY);
+        }
+
+        void ZoomPreviewToActual()
+        {
+            if (previewBitmap == null || picPreview == null) return;
+            double fit = GetPreviewFitScale();
+            if (fit <= 0) return;
+            double z = 1.0 / fit;
+            ZoomPreviewTo(z, picPreview.ClientSize.Width / 2, picPreview.ClientSize.Height / 2);
+        }
+
+        void PicPreview_MouseWheel(object sender, MouseEventArgs e)
+        {
+            if (previewBitmap == null) return;
+            Point pt = picPreview.PointToClient(Cursor.Position);
+            double factor = Math.Pow(1.2, e.Delta / 120.0);
+            ZoomPreviewBy(factor, pt.X, pt.Y);
         }
 
         bool TryMapPreviewToReferenceX(int mouseX, out int refX)
@@ -1736,9 +1940,29 @@ namespace CanoScanControlPanel
 
         void PicPreview_Paint(object sender, PaintEventArgs e)
         {
+            Graphics g = e.Graphics;
+            if (previewBitmap != null)
+            {
+                double scale;
+                int dw, dh, ox, oy;
+                GetPreviewLayout(out scale, out dw, out dh, out ox, out oy);
+                if (dw > 0 && dh > 0)
+                {
+                    if (scale >= 1.0)
+                    {
+                        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                        g.PixelOffsetMode = PixelOffsetMode.Half;
+                    }
+                    else
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    }
+                    g.DrawImage(previewBitmap, new Rectangle(ox, oy, dw, dh));
+                }
+            }
             if (previewBitmap == null || settingsPanel == null) return;
             bool manualOverlay = scanSettings.StripRepairEnabled && scanSettings.StripMode == 1;
-            bool picking = settingsPanel.IsStripPicking;
             if (!manualOverlay && !stripDragActive) return;
             Rectangle r = GetPreviewImageRect();
             if (r.Width <= 0 || r.Height <= 0) return;
@@ -1747,7 +1971,7 @@ namespace CanoScanControlPanel
                 int[] flat = settingsPanel.GetBandsFlat();
                 for (int i = 0; i + 1 < flat.Length; i += 2)
                 {
-                    DrawStripOverlay(e.Graphics, r, flat[i], flat[i + 1], Color.FromArgb(55, 255, 30, 30), Color.FromArgb(230, 255, 40, 40));
+                    DrawStripOverlay(g, r, flat[i], flat[i + 1], Color.FromArgb(55, 255, 30, 30), Color.FromArgb(230, 255, 40, 40));
                 }
             }
             if (stripDragActive)
@@ -1765,13 +1989,33 @@ namespace CanoScanControlPanel
                     wRef = Math.Max(1, settingsPanel.NewStripWidthReference);
                     xRef = stripDragStartRef - wRef / 2;
                 }
-                DrawStripOverlay(e.Graphics, r, xRef, wRef, Color.FromArgb(75, 255, 210, 0), Color.FromArgb(255, 255, 220, 0));
+                DrawStripOverlay(g, r, xRef, wRef, Color.FromArgb(75, 255, 210, 0), Color.FromArgb(255, 255, 220, 0));
             }
         }
 
         void PicPreview_MouseDown(object sender, MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left || previewBitmap == null || settingsPanel == null || !settingsPanel.IsStripPicking) return;
+            if (previewBitmap == null) return;
+            try { picPreview.Focus(); } catch { }
+            if (previewZoom > 1.0001)
+            {
+                bool ctrl = (Control.ModifierKeys & Keys.Control) == Keys.Control;
+                bool leftPans = e.Button == MouseButtons.Left && (ctrl || settingsPanel == null || !settingsPanel.IsStripPicking);
+                if (e.Button == MouseButtons.Middle || leftPans)
+                {
+                    double scale;
+                    int dw, dh, ox, oy;
+                    GetPreviewLayout(out scale, out dw, out dh, out ox, out oy);
+                    previewPanning = true;
+                    previewPanStartMouse = e.Location;
+                    previewPanStartX = previewPanX;
+                    previewPanStartY = previewPanY;
+                    try { picPreview.Capture = true; } catch { }
+                    UpdatePreviewCursor();
+                    return;
+                }
+            }
+            if (e.Button != MouseButtons.Left || settingsPanel == null || !settingsPanel.IsStripPicking) return;
             int refX;
             if (!TryMapPreviewToReferenceX(e.X, out refX)) return;
             stripDragActive = true;
@@ -1784,11 +2028,19 @@ namespace CanoScanControlPanel
 
         void PicPreview_MouseMove(object sender, MouseEventArgs e)
         {
-            if (settingsPanel != null)
+            if (previewPanning)
             {
-                Cursor target = settingsPanel.IsStripPicking ? Cursors.Cross : Cursors.Default;
-                if (picPreview.Cursor != target) picPreview.Cursor = target;
+                int dx = e.X - previewPanStartMouse.X;
+                int dy = e.Y - previewPanStartMouse.Y;
+                previewPanX = previewPanStartX + dx;
+                previewPanY = previewPanStartY + dy;
+                double scale;
+                int dw, dh, ox, oy;
+                GetPreviewLayout(out scale, out dw, out dh, out ox, out oy);
+                picPreview.Invalidate();
+                return;
             }
+            UpdatePreviewCursor();
             if (!stripDragActive) return;
             int refX;
             if (!TryMapPreviewToReferenceX(e.X, out refX)) return;
@@ -1799,6 +2051,13 @@ namespace CanoScanControlPanel
 
         void PicPreview_MouseUp(object sender, MouseEventArgs e)
         {
+            if (previewPanning)
+            {
+                previewPanning = false;
+                try { picPreview.Capture = false; } catch { }
+                UpdatePreviewCursor();
+                return;
+            }
             if (!stripDragActive) return;
             int refX;
             if (TryMapPreviewToReferenceX(e.X, out refX)) stripDragCurrentRef = refX;
@@ -2262,12 +2521,10 @@ namespace CanoScanControlPanel
 
             try
             {
-                picPreview.Image = null;
                 if (previewBitmap != null) { try { previewBitmap.Dispose(); } catch { } previewBitmap = null; }
                 previewBitmap = new Bitmap(job.Width, job.Lines, PixelFormat.Format24bppRgb);
                 using (Graphics g = Graphics.FromImage(previewBitmap)) g.Clear(Color.FromArgb(40, 40, 40));
-                picPreview.Image = previewBitmap;
-                picPreview.Invalidate();
+                ResetPreviewZoom();
             }
             catch { }
 
@@ -2565,13 +2822,12 @@ namespace CanoScanControlPanel
             {
                 try
                 {
-                    picPreview.Image = null;
                     if (previewBitmap != null) { try { previewBitmap.Dispose(); } catch { } previewBitmap = null; }
+                    ResetPreviewZoom();
                     if (File.Exists(job.OutputPath))
                     {
                         previewBitmap = new Bitmap(job.OutputPath);
-                        picPreview.Image = previewBitmap;
-                        picPreview.Invalidate();
+                        ResetPreviewZoom();
                     }
                 }
                 catch { }

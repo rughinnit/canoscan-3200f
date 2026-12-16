@@ -124,7 +124,35 @@ static int test_strip_repair(void)
     printf("manual multi-strip strength150 bgr_a=%u,%u bgr_b=%u,%u pass=%d\n",
         row2[101 * 3], row2[101 * 3 + 1], row2[201 * 3], row2[201 * 3 + 1], pass2);
     free(row2);
-    return pass && pass2;
+
+    // Manual mode option: calibrated columns can be applied together with manual strips.
+    int wn = 1273;
+    BYTE* row3 = (BYTE*)malloc((size_t)wn * 3);
+    int pass3 = 1;
+    for (int passIdx = 0; passIdx < 2; passIdx++) {
+        for (int x = 0; x < wn; x++) { row3[x * 3] = 100; row3[x * 3 + 1] = 100; row3[x * 3 + 2] = 100; }
+        for (int x = 28; x <= 31; x++) row3[x * 3] = 0;      // native calibrated blue span
+        for (int x = 513; x <= 514; x++) row3[x * 3 + 1] = 0; // manual strip at ref x=1000 width=3, green plane
+        ScanSettings sc;
+        settings_defaults(&sc);
+        sc.ColorFineEnabled = 0;
+        sc.StripRepairEnabled = 1;
+        sc.StripMode = 1;
+        sc.StripStrength = 100;
+        sc.StripManualUseCalibrated = passIdx;
+        sc.StripBandCount = 1;
+        sc.StripBandX[0] = 1000; sc.StripBandW[0] = 3;
+        transform_row(row3, wn, 0, &sc);
+        if (passIdx == 0) {
+            pass3 &= (row3[29 * 3] == 0 && row3[514 * 3 + 1] >= 99);
+        } else {
+            pass3 &= (row3[29 * 3] >= 99 && row3[514 * 3 + 1] >= 99);
+        }
+        printf("manual calibrated=%d cal=%u manualG=%u pass=%d\n",
+            passIdx, row3[29 * 3], row3[514 * 3 + 1], pass3);
+    }
+    free(row3);
+    return pass && pass2 && pass3;
 }
 
 int main(int argc, char** argv)

@@ -29,6 +29,7 @@ namespace CanoScanControlPanel
         public int StripWidth = 3;
         public int[] StripBandsFlat = new int[] { 426, 3 }; // pairs: x, width at reference width 2480
         public int StripStrength = 100;
+        public bool StripManualUseCalibrated = false; // manual mode: apply calibrated scanner columns too
 
         public ScanSettings Clone()
         {
@@ -146,6 +147,7 @@ namespace CanoScanControlPanel
                     s.StripX = ReadValue(u, d, "StripX", 426, 1, 2478);
                     s.StripWidth = ReadValue(u, d, "StripWidth", 3, 1, 2478);
                     s.StripStrength = ReadValue(u, d, "StripStrength", 100, 0, 1000);
+                    s.StripManualUseCalibrated = ReadValue(u, d, "StripManualUseCalibrated", 0, 0, 1) != 0;
                     s.StripBandsFlat = ReadBands(u, d, s.StripX, s.StripWidth);
                 }
             }
@@ -178,6 +180,7 @@ namespace CanoScanControlPanel
                 k.SetValue("StripWidth", Clamp(s.StripWidth, 1, 2478), RegistryValueKind.DWord);
                 k.SetValue("StripBands", FormatBands(bands), RegistryValueKind.String);
                 k.SetValue("StripStrength", Clamp(s.StripStrength, 0, 1000), RegistryValueKind.DWord);
+                k.SetValue("StripManualUseCalibrated", s.StripManualUseCalibrated ? 1 : 0, RegistryValueKind.DWord);
             }
         }
     }
@@ -398,20 +401,8 @@ namespace CanoScanControlPanel
             }
         }
 
-        static void RepairPlane(byte[] data, int off, int width, bool blue, int dpi, ScanSettings s)
+        static void ApplyCalibrated(byte[] data, int off, int width, bool blue, int dpi, int strength)
         {
-            if (!s.StripRepairEnabled) return;
-            int strength = s.StripStrength;
-            if (s.StripMode == 1)
-            {
-                ApplyManual(data, off, width, strength, s);
-                return;
-            }
-            if (s.StripMode == 2)
-            {
-                ApplyAuto(data, off, width, strength);
-                return;
-            }
             ApplyGain(data, off, width, dpi, blue, strength);
             if (dpi == 300 && blue)
             {
@@ -429,6 +420,24 @@ namespace CanoScanControlPanel
             {
                 ApplyInterp(data, off, width, Green300, 2480, strength, 300);
             }
+        }
+
+        static void RepairPlane(byte[] data, int off, int width, bool blue, int dpi, ScanSettings s)
+        {
+            if (!s.StripRepairEnabled) return;
+            int strength = s.StripStrength;
+            if (s.StripMode == 1)
+            {
+                if (s.StripManualUseCalibrated) ApplyCalibrated(data, off, width, blue, dpi, strength);
+                ApplyManual(data, off, width, strength, s);
+                return;
+            }
+            if (s.StripMode == 2)
+            {
+                ApplyAuto(data, off, width, strength);
+                return;
+            }
+            ApplyCalibrated(data, off, width, blue, dpi, strength);
         }
 
         static int ApplyContrastBrightness(int c, ScanSettings s)

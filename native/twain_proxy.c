@@ -354,15 +354,24 @@ static INT_PTR CALLBACK ModeDialogProc(HWND hDlg, UINT msg, WPARAM wParam, LPARA
     return FALSE;
 }
 
+static int panel_running(void)
+{
+    return FindWindowW(NULL, L"CanoScan 3200F Control Panel") != NULL;
+}
+
 static int show_mode_dialog(HWND owner, int* estimate)
 {
     BYTE buf[2048];
     memset(buf, 0, sizeof(buf));
+    int panel = panel_running();
+    const wchar_t* warning = panel
+        ? L"WARNING: CanoScanControlPanel is currently running. Close it before continuing; only one program can use the scanner at a time."
+        : L"Before scanning, close CanoScanControlPanel if it is open. Only one program can use the scanner at a time.";
     DLGTEMPLATE* dlg = (DLGTEMPLATE*)buf;
     dlg->style = DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
     dlg->dwExtendedStyle = 0;
-    dlg->cdit = 6;
-    dlg->x = 0; dlg->y = 0; dlg->cx = 270; dlg->cy = 142;
+    dlg->cdit = 7;
+    dlg->x = 0; dlg->y = 0; dlg->cx = 270; dlg->cy = 154;
     WORD* p = (WORD*)(dlg + 1);
     *p++ = 0; /* menu */
     *p++ = 0; /* default dialog class */
@@ -371,9 +380,11 @@ static int show_mode_dialog(HWND owner, int* estimate)
     p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_GROUP | BS_AUTORADIOBUTTON, 12, 22, 246, 10, 101, L"Button", L"Estimated RGB (recommended - removes red-channel bands)");
     p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON, 12, 36, 246, 10, 102, L"Button", L"Raw RGB (untouched Canon output - red-channel fault visible)");
     p = add_dlg_item(p, WS_CHILD | WS_VISIBLE, 10, 54, 250, 22, 103, L"Static", L"Estimated RGB rebuilds missing red from green and blue; red-only ink appears neutral gray.");
-    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 80, 98, 100, 16, IDOK, L"Button", L"Continue to ScanGear");
-    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 188, 98, 68, 16, IDCANCEL, L"Button", L"Cancel");
+    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE, 10, 82, 250, 30, 104, L"Static", warning);
+    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 80, 124, 100, 16, IDOK, L"Button", L"Continue to ScanGear");
+    p = add_dlg_item(p, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 188, 124, 68, 16, IDCANCEL, L"Button", L"Cancel");
     align_dword(p);
+    proxy_log("mode dialog: panel_running=%d", panel);
     INT_PTR rc = DialogBoxIndirectParamW(g_self, dlg, IsWindow(owner) ? owner : NULL, ModeDialogProc, (LPARAM)(*estimate ? 1 : 0));
     if (rc == IDOK) {
         *estimate = g_dialog_choice;

@@ -2,10 +2,10 @@
 
 Native Windows 11 x64 stack for the Canon CanoScan 3200F scanner:
 
-- x64 Canon CNQ3200 USB/STI driver package (built from Canon ScanGear 8.5.1.1, locally signed).
+- x64 Canon CNQ3200 USB/STI driver package (built from Canon ScanGear 8.5.1.1, locally signed) with the patched TWAIN proxy embedded as `CNQSG85\CISDS.DS` so Windows driver reinstalls keep it.
 - Patched ScanGear TWAIN data source (`cisds.ds` proxy) that works system-wide for 32-bit TWAIN applications.
-- Color mode popup before ScanGear: Estimated RGB or Raw RGB.
-- Control panel with carriage movement, sensor home, 150 dpi live preview, 150/300 dpi A4 capture, auto-home, and channel selection.
+- Color mode popup before ScanGear: Estimated RGB or Raw RGB, with a warning to close the control panel before scanning.
+- Control panel with carriage movement, sensor home, 150 dpi live preview, 150/300 dpi A4 capture, auto-home, channel selection, and an on-window warning to close it before scanning in ScanGear.
 - Locally built single executable installer `CanoScan3200F-Setup.exe` combining driver, patched TWAIN proxy, firmware 0054, control panel, documentation, and license from local Canon inputs; the installer binary is not redistributed in this repository.
 
 ## Disclaimer
@@ -31,7 +31,8 @@ This is hardware-specific and may not affect every CanoScan 3200F. Before assumi
 
 Run a locally built `CanoScan3200F-Setup.exe` as administrator. This installer binary is not distributed in this repository because it embeds user-supplied Canon proprietary components; build it locally with `installer\build-installer.ps1` after placing your prepared Canon inputs under `driver/canon-x64-build/` and `firmware-0054.bin`. The installer embeds a compressed payload containing:
 
-- `driver/canon-x64-build/` - locally supplied Canon CNQ3200 x64 driver package and the local test signing certificate `CNQ3200_x64_LocalTest.cer`.
+- `driver/canon-x64-build/` - locally supplied Canon CNQ3200 x64 driver package, prepared with the patched proxy embedded as `CNQSG85\CISDS.DS`, re-signed catalog `CNQ3200_x64.cat`, and local test signing certificate `CNQ3200_x64_LocalTest.cer`.
+- `original/cisds_original.ds` - backup of the original Canon data source, installed as `cisds_original.ds` so the proxy can forward to it.
 - `native/cisds_proxy.ds` - patched TWAIN data source installed as `C:\Windows\twain_32\CNQ3200\cisds.ds`.
 - Control panel files: `CanoScanControlPanel.exe`, `firmware-0054.bin`, `bottom-limit.txt`, documentation, and license.
 - License agreement and third-party notices shown before installation.
@@ -41,9 +42,9 @@ Installer actions:
 1. Shows the license agreement and third-party notices; installation requires acceptance.
 2. Extracts the payload to a temporary folder.
 3. Trusts `CNQ3200_x64_LocalTest.cer` in `LocalMachine\Root` and `LocalMachine\TrustedPublisher`.
-4. Removes old CNQ3200 driver packages and installs the locally supplied x64 CNQ3200 package bundled into the installer with `pnputil /add-driver ... /install`, then rescans devices.
+4. Removes old CNQ3200 driver packages and installs the locally supplied x64 CNQ3200 package bundled into the installer with `pnputil /add-driver ... /install`, then rescans devices. Because the package embeds the patched proxy as `CNQSG85\CISDS.DS`, later Windows driver reinstalls also copy the proxy instead of restoring Canon's original data source.
 5. Adds `C:\Windows\twain_32\CNQ3200` to the machine PATH and broadcasts the environment change.
-6. Backs up the original Canon data source to `C:\Windows\twain_32\CNQ3200\cisds_original.ds` (if no backup exists) and installs the patched proxy as `cisds.ds`.
+6. Backs up the original Canon data source to `C:\Windows\twain_32\CNQ3200\cisds_original.ds` (if no backup exists) and ensures the patched proxy is installed as `cisds.ds`.
 7. Copies the control panel, firmware, documentation, license, and notices to `C:\Program Files\CanoScan3200F`.
 8. Creates desktop and Start Menu shortcuts for the control panel.
 
@@ -64,11 +65,12 @@ Instead of a per-application launcher, the installer replaces `cisds.ds` with a 
 - Before enabling the scanner user interface (`DAT_USERINTERFACE MSG_ENABLEDS` or `MSG_ENABLEDSUIONLY`), the proxy shows a modal color mode dialog:
   - `Estimated RGB (recommended - removes red-channel bands)` - default.
   - `Raw RGB (untouched Canon output - red-channel fault visible)`.
+- The dialog also warns the user to close `CanoScanControlPanel` before continuing. If the control panel window is open, the warning changes to an explicit running warning because only one program can use the scanner at a time.
 - Clicking `Continue to ScanGear` forwards the call to the original Canon driver, which opens the official ScanGear CS window. Clicking `Cancel` returns `TWRC_CANCEL`.
 - In Estimated RGB mode the proxy rewrites 24-bit BI_RGB scan data after the original driver returns it, using native Canon TWAIN white balance (`B_wb = B * 237 / 256`, `R = (G + B_wb) / 2`). It supports native DIB transfer, TWAIN memory transfer, and BMP file transfer. Grayscale data and Raw RGB mode are left untouched.
 - No Foxit-specific launcher or shortcut is required. Any 32-bit TWAIN application that invokes scanning on `CanoScan 3200/3200F` goes through the patched ScanGear path and shows the mode popup before ScanGear.
 - 64-bit TWAIN applications, 64-bit WIA drivers, and the modern Windows Scan app are not covered; this Canon package provides a 32-bit TWAIN data source only.
-- Close `CanoScanControlPanel.exe` while another application scans; direct USB access is exclusive.
+- Close `CanoScanControlPanel.exe` before scanning with ScanGear or another TWAIN application; direct USB access is exclusive. The control panel shows a permanent warning on its window, and the proxy popup shows an extra warning if it detects the panel is still open. If the popup is missing and ScanGear reports `Cannot communicate with scanner`, close the control panel and rerun the updated installer; an older driver reinstall may have overwritten `cisds.ds` with Canon's original file. The embedded proxy in the rebuilt driver package prevents future reinstalls from undoing the patch.
 - Diagnostics are logged to `%TEMP%\canoscan3200f-twain-proxy.log`. The `sti!RpcStiApiLockDevice` offset `0x2A67C` matches the installed 32-bit `sti.dll` build; a Windows update that changes `sti.dll` requires updating that offset.
 
 ## Control panel
@@ -79,6 +81,7 @@ Instead of a per-application launcher, the installer replaces `cisds.ds` with a 
 - Full captures: 150 dpi (1240 x 1754) and 300 dpi (2480 x 3508) BMP under `Pictures\Scans`.
 - After preview or capture finishes, the panel runs the reference sensor-guided home sequence `0x71` and waits for line 0 plus home sensor confirmation before re-enabling scan controls.
 - Channels: both preview and capture expose Grayscale (Blue channel), Grayscale (Green channel), Grayscale (Red channel), Color (RGB), and Color (estimated RGB). The direct USB estimated mode uses `B_wb = B * 1.047`, `R = (G + B_wb) / 2`, matching the direct-USB channel balance.
+- The bottom of the control panel window carries a bold warning: close the control panel before scanning with ScanGear or another TWAIN/WIA application.
 - DPI choices: 150 and 300 dpi are exposed and verified. The SANE reference lists 75/150/300/600/1200; 75 dpi is marked non-functional/buggy and excluded, while 600/1200 need additional parameter tables and CCD handling not ported yet.
 
 ## Building from source
@@ -90,6 +93,8 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 powershell -ExecutionPolicy Bypass -File .\native\build-native.ps1
 powershell -ExecutionPolicy Bypass -File .\installer\build-installer.ps1
 ```
+
+`installer\build-installer.ps1` calls `setup\prepare-driver-package.ps1`, which saves the original Canon `CISDS.DS` once as `driver\cisds_original.ds`, copies `native\cisds_proxy.ds` into `driver\canon-x64-build\CNQSG85\CISDS.DS`, regenerates `CNQ3200_x64.cdf` and the signed `CNQ3200_x64.cat`, and updates `CNQ3200_x64_LocalTest.cer` from a local test signing key stored as ignored `driver\CNQ3200_x64_LocalTest.pfx`. This is why the rebuilt driver package keeps the proxy after Windows reinstalls the device. The public certificate is trusted by the installer before `pnputil` adds the package.
 
 Outputs:
 
@@ -121,6 +126,7 @@ The included `setup\install-driver.ps1` provides a scripted driver and proxy ins
 - `driver/` - local-only proprietary input directory, ignored by git; place the prepared x64 Canon CNQ3200 INF package under `driver/canon-x64-build/` before building the installer.
 - `firmware-0054.bin` - local-only proprietary Canon firmware input, ignored by git; extract it locally from a legally obtained Canon ScanGear 8.5.1.1 `CNQL1210.DLL`.
 - `setup/install-driver.ps1` - scripted driver/proxy installer.
+- `setup/prepare-driver-package.ps1` - embeds the patched proxy in the local Canon driver package and regenerates/signs its catalog with the local test certificate.
 - `tests/MovementSuite.cs`, `tests/movement-suite-log.txt` - movement test suite and recorded 28/28 run.
 - `reference/cs3200f/` - SANE `cs3200f` backend reference sources used for protocol and motion porting.
 - `tools/` - development and diagnostic tools used during protocol exploration.

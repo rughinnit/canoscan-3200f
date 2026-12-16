@@ -16,7 +16,7 @@ namespace CanoScan3200FSetup
     static class InstallerEngine
     {
         public const string ProductName = "CanoScan 3200F";
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
         static readonly string LogPath = Path.Combine(Path.GetTempPath(), "CanoScan3200F-install.log");
         public static Action<string> Status;
 
@@ -233,12 +233,19 @@ namespace CanoScan3200FSetup
                 }
                 if (!File.Exists(backupPath))
                 {
-                    string originalFromPayload = Path.Combine(driverDir, "CNQSG85", "CISDS.DS");
-                    if (File.Exists(originalFromPayload)) File.Copy(originalFromPayload, backupPath, false);
-                    else File.Copy(cisdsPath, backupPath, false);
+                    string originalFromPayload = Path.Combine(payloadDir, "original", "cisds_original.ds");
+                    if (!File.Exists(originalFromPayload))
+                    {
+                        throw new Exception("Missing original Canon data source backup in payload.");
+                    }
+                    File.Copy(originalFromPayload, backupPath, false);
                     Log("Backed up original Canon data source to " + backupPath);
                 }
                 File.Copy(proxyPath, cisdsPath, true);
+                if (new FileInfo(cisdsPath).Length != new FileInfo(proxyPath).Length)
+                {
+                    throw new Exception("Patched TWAIN proxy installation verification failed.");
+                }
                 Log("Installed patched ScanGear TWAIN data source to " + cisdsPath);
 
                 string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CanoScan3200F");
@@ -304,23 +311,23 @@ namespace CanoScan3200FSetup
             Controls.Add(title);
 
             Label desc = new Label();
-            desc.Text = "This installer installs the x64 Canon CNQ3200 driver package, the patched cisds.ds TWAIN data source that adds the Estimated RGB / Raw RGB prompt before ScanGear, firmware 0054, and the control panel.";
+            desc.Text = "This installer installs the x64 Canon CNQ3200 driver package with the patched cisds.ds embedded so Windows reinstalls keep it, the Estimated RGB / Raw RGB prompt before ScanGear, firmware 0054, and the control panel. Close the control panel before scanning with ScanGear.";
             desc.Location = new Point(14, 42);
-            desc.Size = new Size(592, 42);
+            desc.Size = new Size(592, 56);
             Controls.Add(desc);
 
             Label licLabel = new Label();
             licLabel.Text = "License agreement and third-party notices:";
             licLabel.AutoSize = true;
-            licLabel.Location = new Point(14, 88);
+            licLabel.Location = new Point(14, 100);
             Controls.Add(licLabel);
 
             txtLicense = new TextBox();
             txtLicense.Multiline = true;
             txtLicense.ReadOnly = true;
             txtLicense.ScrollBars = ScrollBars.Vertical;
-            txtLicense.Location = new Point(14, 110);
-            txtLicense.Size = new Size(592, 290);
+            txtLicense.Location = new Point(14, 120);
+            txtLicense.Size = new Size(592, 282);
             txtLicense.Font = new Font("Consolas", 8.5f);
             txtLicense.Text = InstallerEngine.GetLicenseText().Replace("\n", "\r\n").Replace("\r\r\n", "\r\n");
             txtLicense.Select(0, 0);
@@ -396,7 +403,7 @@ namespace CanoScan3200FSetup
                         if (error == null)
                         {
                             installed = true;
-                            lblStatus.Text = "Installation complete. Patched ScanGear TWAIN stack is active for 32-bit TWAIN applications.";
+                            lblStatus.Text = "Installation complete. Patched ScanGear TWAIN stack is active. Close the control panel before scanning with ScanGear.";
                             btnInstall.Text = "Launch Control Panel";
                             btnInstall.Enabled = true;
                         }

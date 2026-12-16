@@ -105,7 +105,7 @@ namespace CanoScanControlPanel
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(924, 690);
+            ClientSize = new Size(924, 724);
             Font = new Font("Segoe UI", 9.5f);
             BackColor = SystemColors.Control;
 
@@ -371,6 +371,15 @@ namespace CanoScanControlPanel
             lnkRepo.Font = new Font("Segoe UI", 8.5f);
             lnkRepo.LinkClicked += delegate { try { Process.Start("https://github.com/rughinnit/canoscan-3200f"); } catch { } };
             Controls.Add(lnkRepo);
+
+            Label lblCloseWarning = new Label();
+            lblCloseWarning.AutoSize = false;
+            lblCloseWarning.Location = new Point(14, 690);
+            lblCloseWarning.Size = new Size(896, 26);
+            lblCloseWarning.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            lblCloseWarning.ForeColor = Color.DarkRed;
+            lblCloseWarning.Text = "IMPORTANT: Close this control panel before scanning with ScanGear or another TWAIN/WIA application. Only one program can use the scanner at a time.";
+            Controls.Add(lblCloseWarning);
 
             statusTimer = new System.Windows.Forms.Timer();
             statusTimer.Interval = 500;

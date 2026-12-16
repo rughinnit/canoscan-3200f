@@ -20,13 +20,21 @@ if (-not (Test-Path $proxy)) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "native\build-native.ps1")
     if ($LASTEXITCODE -ne 0) { throw "Native TWAIN proxy build failed." }
 }
+
+# Embed the patched proxy in the driver package and re-sign the catalog so
+# Windows driver reinstalls do not restore the original Canon cisds.ds.
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "setup\prepare-driver-package.ps1")
+if ($LASTEXITCODE -ne 0) { throw "Driver package preparation failed." }
+$originalBackup = Join-Path $root "driver\cisds_original.ds"
+if (-not (Test-Path $originalBackup)) { throw "Missing original Canon CISDS.DS backup at driver\cisds_original.ds." }
+
 # Build the control panel.
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "build.ps1")
 if ($LASTEXITCODE -ne 0) { throw "Control panel build failed." }
 
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 if (Test-Path $zip) { Remove-Item $zip -Force }
-New-Item -ItemType Directory -Path (Join-Path $stage "panel"), (Join-Path $stage "driver"), (Join-Path $stage "native") -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $stage "panel"), (Join-Path $stage "driver"), (Join-Path $stage "native"), (Join-Path $stage "original") -Force | Out-Null
 
 # Panel payload
 $panelFiles = @(
@@ -39,8 +47,11 @@ foreach ($f in $panelFiles) {
     Copy-Item -LiteralPath $src -Destination (Join-Path $stage "panel\$f") -Force
 }
 
-# Driver package payload
+# Driver package payload (contains the embedded patched CISDS.DS).
 Copy-Item -Path (Join-Path $root "driver\canon-x64-build\*") -Destination (Join-Path $stage "driver") -Recurse -Force
+
+# Original Canon CISDS.DS backup for fresh installs (kept outside the driver package).
+Copy-Item -LiteralPath $originalBackup -Destination (Join-Path $stage "original\cisds_original.ds") -Force
 
 # Native patched TWAIN data source
 Copy-Item -LiteralPath $proxy -Destination (Join-Path $stage "native\cisds_proxy.ds") -Force

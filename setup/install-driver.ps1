@@ -9,6 +9,12 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 $DriverDir = (Resolve-Path $DriverDir).Path
+$prepare = Join-Path $PSScriptRoot "prepare-driver-package.ps1"
+if (Test-Path -LiteralPath $prepare) {
+    Write-Output "=== Preparing signed driver package with embedded proxy ==="
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $prepare -DriverDir $DriverDir
+    if ($LASTEXITCODE -ne 0) { throw "Driver package preparation failed with exit code $LASTEXITCODE" }
+}
 $inf = Join-Path $DriverDir "CNQ3200.INF"
 $cer = Join-Path $DriverDir "CNQ3200_x64_LocalTest.cer"
 if (-not (Test-Path -LiteralPath $inf)) { throw "Missing INF: $inf" }
@@ -66,8 +72,13 @@ $proxy = Join-Path $PSScriptRoot "..\native\cisds_proxy.ds"
 if (-not (Test-Path -LiteralPath $proxy)) { throw "Missing patched proxy: $proxy" }
 $cisds = Join-Path $twainDir "cisds.ds"
 $backup = Join-Path $twainDir "cisds_original.ds"
+$originalBackup = Join-Path (Split-Path $DriverDir -Parent) "cisds_original.ds"
 if (-not (Test-Path -LiteralPath $cisds)) { throw "Canon TWAIN files were not copied to $twainDir. Connect the scanner and rerun." }
-if (-not (Test-Path -LiteralPath $backup)) { Copy-Item -LiteralPath $cisds -Destination $backup -Force; Write-Output "Backed up original cisds.ds to $backup" }
+if (-not (Test-Path -LiteralPath $backup)) {
+    if (-not (Test-Path -LiteralPath $originalBackup)) { throw "Missing original Canon CISDS.DS backup at $originalBackup" }
+    Copy-Item -LiteralPath $originalBackup -Destination $backup -Force
+    Write-Output "Backed up original cisds.ds to $backup"
+}
 Copy-Item -LiteralPath $proxy -Destination $cisds -Force
 Write-Output "Installed patched cisds.ds"
 Write-Output "Done. Open a new PowerShell window or sign out/in before relying on the updated machine PATH."

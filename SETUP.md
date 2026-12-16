@@ -22,13 +22,13 @@ Double-click `CanoScan3200F-Setup.exe` and approve the UAC prompt. Read the lice
 The installer:
 
 1. Trusts `CNQ3200_x64_LocalTest.cer` in `LocalMachine\Root` and `LocalMachine\TrustedPublisher`.
-2. Removes old CNQ3200 driver packages and installs the locally supplied x64 CNQ3200 package bundled into the installer.
+2. Removes old CNQ3200 driver packages and installs the locally supplied x64 CNQ3200 package bundled into the installer. The package contains the patched proxy as `CNQSG85\CISDS.DS`, so later Windows device reinstalls keep the proxy.
 3. Rescans devices and adds `C:\Windows\twain_32\CNQ3200` to the machine PATH.
-4. Backs up the original Canon `cisds.ds` to `C:\Windows\twain_32\CNQ3200\cisds_original.ds` and installs the patched proxy as `cisds.ds`.
+4. Backs up the original Canon `cisds.ds` to `C:\Windows\twain_32\CNQ3200\cisds_original.ds` (from the bundled original backup) and ensures the patched proxy is installed as `cisds.ds`.
 5. Copies the control panel, firmware, default `bottom-limit.txt`, and documentation to `C:\Program Files\CanoScan3200F`.
 6. Creates `CanoScan Control Panel` shortcuts on the desktop and Start Menu.
 
-The included catalog is signed by the local test certificate `CN=CanoScan 3200F x64 Local Test` (valid until December 2028). If that certificate expires or a new catalog must be signed, regenerate a code-signing certificate, re-sign `CNQ3200_x64.cat` with `signtool`, export the public certificate as `CNQ3200_x64_LocalTest.cer`, and trust it in both stores above before installing.
+The catalog is signed by the local test certificate `CN=CanoScan 3200F x64 Local Test` included in the package. `setup\prepare-driver-package.ps1` creates or reuses a local signing key `driver\CNQ3200_x64_LocalTest.pfx` (ignored by git), updates the public `CNQ3200_x64_LocalTest.cer`, regenerates the catalog, and signs it. The installer trusts that public certificate in `LocalMachine\Root` and `LocalMachine\TrustedPublisher` before adding the driver package.
 
 ## Step 2: Run the control panel
 
@@ -39,22 +39,33 @@ The installer offers a `Launch Control Panel` button when finished; otherwise st
 - Movement controls include Up/Down by step, Go to position, Sensor Home, Jog Up/Down 0.01 in, and Set Bottom Limit.
 - `Start Live Preview (150 dpi)` streams and paints rows as the carriage moves, then automatically returns the carriage home.
 - `Capture Full A4 Page to BMP` saves 150 or 300 dpi captures to `%USERPROFILE%\Pictures\Scans` and displays the saved image in the preview window, then returns home.
+- The bottom of the control panel window shows a bold red warning: close the control panel before scanning with ScanGear or another TWAIN/WIA application. Only one program can use the scanner at a time.
 
 ## Step 3: Scan from any 32-bit TWAIN application
 
-Close `CanoScanControlPanel.exe` before scanning from another application, because direct USB access is exclusive.
+Close `CanoScanControlPanel.exe` before scanning from ScanGear or another TWAIN application, because direct USB access is exclusive. If the control panel is still open, the ScanGear popup displays an explicit warning naming `CanoScanControlPanel`; close it and retry the scan.
 
 1. Start any 32-bit TWAIN scanning application (for example Foxit PDF Editor 12: Home -> From Scanner -> Scan).
 2. Select `CanoScan 3200/3200F` as the scanner and click `Scan`.
-3. Before ScanGear opens, the patched TWAIN data source shows the `CanoScan 3200 F - Color Mode` popup:
+3. Before ScanGear opens, the patched TWAIN data source shows the `CanoScan 3200F - Color Mode` popup:
    - `Estimated RGB (recommended - removes red-channel bands)` - rebuilds missing red from green and blue.
    - `Raw RGB (untouched Canon output - red-channel fault visible)` - leaves Canon output untouched.
+   - A warning line reminds you to close `CanoScanControlPanel` first; if the panel window is detected, it changes to a running-panel warning.
 4. Click `Continue to ScanGear`; the official ScanGear CS window opens.
 5. Click `Scan` in ScanGear CS to acquire the image and create/import the page in the application.
 
 No special application shortcut or launcher is needed. Every 32-bit TWAIN application that uses the installed `CanoScan 3200/3200F` source goes through the patched `cisds.ds` proxy and shows the color mode popup before ScanGear.
 
 Diagnostics are written to `%TEMP%\canoscan3200f-twain-proxy.log`. The proxy uses the cached original Canon data source `cisds_original.ds`; do not delete that file while the patched stack is installed.
+
+## Troubleshooting missing popup or scanner communication error
+
+If ScanGear opens without the Estimated RGB / Raw RGB popup, or shows `Cannot communicate with scanner`, check these in order:
+
+1. Close `CanoScanControlPanel.exe` in Task Manager or with its window close button. Do not scan while the control panel is open.
+2. Check that `C:\Windows\twain_32\CNQ3200\cisds.ds` is the patched proxy (about 144 KB, not Canon's 81,920-byte original) and that `cisds_original.ds` still exists in the same folder.
+3. If `cisds.ds` was restored to the original Canon file by a Windows driver reinstall, run the updated `CanoScan3200F-Setup.exe` as administrator again. The updated driver package embeds the proxy as `CNQSG85\CISDS.DS`, so reinstalling the device from DriverStore no longer removes the patch.
+4. Close and reopen the TWAIN application, then retry the scan.
 
 ## Which applications work natively?
 
